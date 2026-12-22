@@ -1,0 +1,69 @@
+import * as THREE from 'three';
+import { SEATS, STANDS, tablePose, toWorld, walkPath, type Game } from '../../shared/layout.ts';
+import type { Pub } from '../net.ts';
+import { Person } from './people.ts';
+import { dropLabel, label } from './textures.ts';
+
+const wrap = (a: number) => ((a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+export interface Body { pub: Pub; p: Person; tag: THREE.Sprite | null; key: string; path: { x: number; z: number }[]; pace: number; tx: number; tz: number; try: number; seated: boolean; yaw: number }
+/** Everybody in sight: who they are, where they walk, and the name over their head. */
+export class Crowd {
+  root = new THREE.Group();
+  all = new Map<number, Body>();
+  constructor(private tableOf: (id: number) => { game: Game; idx: number } | undefined) {}
+  get(id: number) { return this.all.get(id)?.p; }
+  upsert(m: Pub, me: boolean) {
+    let b = this.all.get(m.id);
+    if (!b) { const p = new Person(m.look); b = { pub: m, p, tag: null, key: '', path: [], pace: 2.4, tx: m.x, tz: m.z, try: m.ry, seated: false, yaw: m.ry }; this.all.set(m.id, b); this.root.add(p.root); p.root.position.set(m.x, 0, m.z); p.root.rotation.y = m.ry; this.settle(b, true); }
+    else {
+      const o = b.pub; b.pub = m;
+      if (JSON.stringify(o.look) !== JSON.stringify(m.look)) b.p.setLook(m.look);
+      if (o.table !== m.table || o.seat !== m.seat || o.stand !== m.stand) this.settle(b, false);
+      else if (!m.table && !me) { b.tx = m.x; b.tz = m.z; b.try = m.ry; }
+    }
+    const k = m.name + m.mode + m.away; if (k !== b.key) { b.key = k; dropLabel(b.tag); b.tag = label([{ s: m.name + (m.away ? ' · מתחבר מחדש' : m.mode === 'float' ? ' · משוטט' : ''), size: 40, color: m.away ? '#aaa' : '#fff' }], { h: 0.13 }); b.tag.visible = false; this.root.add(b.tag); }
+    return b;
+  }
+  /** The person took a chair, changed chairs or got up. */
+  private settle(b: Body, now: boolean) {
+    const m = b.pub, t = m.table ? this.tableOf(m.table) : undefined, r = b.p.root;
+    b.seated = false;
+    if (m.table && !t) { this.later(b); }
+    if (t) {
+      const s = m.seat >= 0 ? SEATS[t.game][m.seat]! : STANDS[m.stand]!, tp = tablePose(t.game, t.idx), w = toWorld(tp, s.x, s.z, s.ry);
+      b.tx = w.x; b.tz = w.z; b.try = w.ry; b.path = now ? [] : walkPath({ x: r.position.x, z: r.position.z, ry: 0 }, t.game, t.idx, s);
+    } else { b.tx = m.x; b.tz = m.z; b.try = m.ry; b.path = now ? [] : [{ x: m.x, z: m.z }]; }
+    let L = 0, x = r.position.x, z = r.position.z; for (const q of b.path) { L += Math.hypot(q.x - x, q.z - z); x = q.x; z = q.z; } b.pace = Math.max(2.4, L / 2.6);
+    if (now) { r.position.set(b.tx, 0, b.tz); r.rotation.y = b.try; }
+  }
+  private later(b: Body) { setTimeout(() => { if (this.all.get(b.pub.id) === b && this.tableOf(b.pub.table)) this.settle(b, true); }, 300); }
+  move(id: number, x: number, z: number, ry: number) { const b = this.all.get(id); if (!b) return; b.pub.ry = ry; if (b.pub.table) return; b.pub.x = b.tx = x; b.pub.z = b.tz = z; b.try = ry; }
+  remove(id: number) { const b = this.all.get(id); if (!b) return; this.all.delete(id); b.p.root.removeFromParent(); b.p.dispose(); dropLabel(b.tag); }
+  clear() { for (const id of [...this.all.keys()]) this.remove(id); }
+  walking(id: number) { const b = this.all.get(id); return !!b && b.path.length > 0; }
+
+  update(dt: number, cam: THREE.Vector3, me: number, meMoves: boolean, frustum: THREE.Frustum, close: number, clear: boolean) {
+    const near = [...this.all.values()].map((b) => ({ b, d: Math.hypot(b.p.root.position.x - cam.x, b.p.root.position.z - cam.z) })).sort((a, b) => a.d - b.d), sp = new THREE.Sphere(new THREE.Vector3(), 1.3);
+    near.forEach(({ b, d }, i) => {
+      const r = b.p.root, isMe = b.pub.id === me; let speed = 0, face = b.try;
+      if (b.path.length) {
+        let left = b.pace * dt; speed = b.pace;
+        while (left > 0 && b.path.length) { const q = b.path[0]!, dx = q.x - r.position.x, dz = q.z - r.position.z, l = Math.hypot(dx, dz); if (l <= left) { r.position.x = q.x; r.position.z = q.z; left -= l; b.path.shift(); } else { r.position.x += (dx / l) * left; r.position.z += (dz / l) * left; face = Math.atan2(dx, dz); left = 0; } }
+      } else if (!b.pub.table && !(isMe && meMoves)) {
+        const dx = b.tx - r.position.x, dz = b.tz - r.position.z, l = Math.hypot(dx, dz);
+        if (l > 6) { r.position.x = b.tx; r.position.z = b.tz; } else if (l > 0.02) { const s = Math.min(l, Math.max(1.6, l * 4.5) * dt); r.position.x += (dx / l) * s; r.position.z += (dz / l) * s; speed = s / dt; if (l > 0.15) face = Math.atan2(dx, dz); }
+      }
+      const sits = !!b.pub.table && b.pub.seat >= 0 && !b.path.length;
+      b.p.pose = sits ? 'sit' : speed > 0.25 || (isMe && meMoves) ? 'walk' : 'stand'; b.p.speed = isMe && meMoves ? 2.4 : Math.min(speed, 4);
+      if (!(isMe && !b.pub.table && !b.path.length)) r.rotation.y += wrap(face - r.rotation.y) * Math.min(1, dt * 9);
+      if (b.pub.table && !b.path.length && !isMe) b.p.headYaw = THREE.MathUtils.clamp(wrap(b.pub.ry - b.try), -1.2, 1.2); else if (!isMe) b.p.headYaw = 0;
+      sp.center.set(r.position.x, 0.9, r.position.z); // Close to the wheel or the screen, the backs of the people in front don't get in the way.
+      const seen = (isMe || frustum.intersectsSphere(sp)) && !(clear && b.pub.table === close);
+      r.visible = seen; b.p.setLod(d > 7 || i > 14);
+      if (seen && (d < 22 || (i + this.frame) % 3 === 0)) b.p.update(dt * (d < 22 ? 1 : 3));
+      if (b.tag) { b.tag.visible = seen && !isMe && d < 13 && d > 0.6 && b.pub.table !== close; if (b.tag.visible) { r.updateWorldMatrix(true, true); b.p.headTop(b.tag.position); const k = Math.max(0.75, Math.min(1.7, d / 4)) * 0.13, a = b.tag.scale.x / b.tag.scale.y; b.tag.scale.set(k * a, k, 1); } }
+    });
+    this.frame++;
+  }
+  private frame = 0;
+}

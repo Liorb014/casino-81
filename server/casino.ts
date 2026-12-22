@@ -1,0 +1,318 @@
+import { randomInt } from 'node:crypto';
+import { GAMES, SEATS, STANDS, WINGS, tablePose, toWorld, walkable, type Game, type Pose } from '../shared/layout.ts';
+import { cleanLook, type Look } from '../shared/look.ts';
+import type { Store, User } from './store.ts';
+import { Refuse, Table, type Bank, type Rng } from './tables/base.ts';
+import { Blackjack } from './tables/blackjack.ts';
+import { Crash } from './tables/crash.ts';
+import { Roulette } from './tables/roulette.ts';
+import { FortuneWheel } from './tables/wheel.ts';
+
+export interface Conn { send(text: string): void; close(code: number, why: string): void; buffered(): number }
+export type Mode = 'eyes' | 'close' | 'float';
+
+export interface Player {
+  id: number; name: string; look: Look; chips: number; inPlay: number;
+  x: number; z: number; ry: number; mode: Mode;
+  table: Table | null; seat: number; stand: number;
+  conn: Conn | null; goneAt: number;
+  focus: { x: number; z: number };
+  seen: Set<number>; // players this client knows about
+  tables: Map<number, string>; // last table state sent to it
+  moved: boolean; info: boolean; moves: number;
+}
+
+const MAKE = { blackjack: Blackjack, roulette: Roulette, wheel: FortuneWheel, crash: Crash };
+const SEE = 34, SEE_MAX = 60, TABLES_NEAR = 24, TABLES_MAX = 6;
+/** How long a chair waits for somebody whose phone lost the connection. */
+export const GRACE_MS = 40_000;
+export const REFILL_BELOW = 100, REFILL_TO = 5_000;
+export const defaultRng: Rng = (n) => randomInt(n);
+
+export class Casino implements Bank {
+  players = new Map<number, Player>();
+  tables = new Map<number, Table>();
+  private nextTable = 1;
+  private listDirty = false;
+  private lastPresence = 0;
+  private lastSweep = 0;
+  private writes = new Set<Promise<unknown>>();
+
+  constructor(private store: Store, private rng: Rng = defaultRng, private now: () => number = Date.now) {
+    for (const g of GAMES) for (let i = 0; i < WINGS[g].minTables; i++) this.open(g, null);
+  }
+
+  // ---- chips
+  take(pid: number, n: number) {
+    const p = this.players.get(pid);
+    if (!p || p.chips < n) return false;
+    p.chips -= n; p.inPlay += n; p.info = true;
+    this.sendMe(p);
+    return true;
+  }
+  settle(pid: number, stake: number, payout: number) {
+    const p = this.players.get(pid);
+    if (!p) return;
+    p.inPlay -= stake; p.chips += payout;
+    this.sendMe(p);
+    // Chips on the table are written down only when a bet ends: if the server stops in the
+    // middle of a round, the database still holds the stake and nobody loses it.
+    if (payout !== stake) this.owe(pid, payout - stake);
+  }
+  connected(pid: number) { return !!this.players.get(pid)?.conn; }
+  private write(p: Promise<unknown>) {
+    const w: Promise<unknown> = p.catch((e) => console.error('[store]', e?.message ?? e)).finally(() => this.writes.delete(w));
+    this.writes.add(w);
+  }
+  private owed = new Map<number, number>();
+  private sending: Promise<void> | null = null;
+  private lastPush = 0;
+  private owe(pid: number, n: number) { this.owed.set(pid, (this.owed.get(pid) ?? 0) + n); }
+  /** Writes the changes in chips, all of a player's together. What the database refuses stays for the next time. */
+  private push(): Promise<void> {
+    return (this.sending ??= (async () => {
+      const list = [...this.owed]; this.owed.clear();
+      await Promise.all(list.map(([id, n]) => (n ? this.store.addChips(id, n).catch((e) => { this.owe(id, n); console.error('[store] chips wait:', e?.message ?? e); }) : null)));
+    })().finally(() => { this.sending = null; }));
+  }
+  /** Everything up to now has reached the database, so what is read from it is right. */
+  async settled() { await this.sending; if (this.owed.size) await this.push(); await Promise.all(this.writes); }
+  /** Before stopping. Gives up on a database that keeps refusing. */
+  async flush() { for (let i = 0; i < 5 && (this.owed.size || this.sending || this.writes.size); i++) { if (i > 1) await new Promise((r) => setTimeout(r, 300 * i)); await this.settled(); } }
+
+  // ---- tables
+  private open(game: Game, solo: number | null): Table {
+    const used = new Set([...this.tables.values()].filter((t) => t.game === game).map((t) => t.idx));
+    let idx = 0;
+    while (used.has(idx)) idx++;
+    const t = new MAKE[game](this.nextTable++, game, idx, solo, this, this.rng);
+    this.tables.set(t.id, t);
+    this.listDirty = true;
+    return t;
+  }
+  private of(game: Game) { return [...this.tables.values()].filter((t) => t.game === game).sort((a, b) => a.idx - b.idx); }
+  /** Keeps a free chair in every game, and takes away tables nobody uses. */
+  private sweepTables(now: number) {
+    for (const g of GAMES) {
+      const list = this.of(g);
+      if (!list.some((t) => t.freeSeats() > 0)) this.open(g, null);
+      let spare = list.filter((t) => t.solo === null && t.people().length === 0 && !t.busy()).length;
+      for (const t of list.slice().reverse()) {
+        const empty = t.people().length === 0 && !t.busy();
+        if (!empty) { t.emptySince = 0; continue; }
+        if (!t.emptySince) t.emptySince = now;
+        const extra = t.solo === null && t.idx >= WINGS[g].minTables && spare > 1 && now - t.emptySince > 45_000;
+        if (extra || (t.solo !== null && now - t.emptySince > 4_000)) {
+          this.tables.delete(t.id); this.listDirty = true;
+          if (t.solo === null) spare--;
+        }
+      }
+    }
+  }
+  places(): Record<Game, number> {
+    const o = {} as Record<Game, number>;
+    for (const g of GAMES) o[g] = Math.max(WINGS[g].minTables, ...this.of(g).map((t) => t.idx + 1));
+    return o;
+  }
+  private list() { return { t: 'tables', list: [...this.tables.values()].map((t) => [t.id, t.game, t.idx, t.solo ?? 0, t.people().length, t.freeSeats()]) }; }
+
+  // ---- people
+  join(u: User, conn: Conn): Player {
+    let p = this.players.get(u.id);
+    if (p) {
+      if (p.conn) p.conn.close(4001, 'other_device'); // one place at a time: the newest wins
+      p.conn = conn; p.goneAt = 0; p.seen.clear(); p.tables.clear();
+    } else {
+      const a = Math.PI * (0.5 + (this.rng(1000) / 1000 - 0.5) * 0.9), r = 5.6 + this.rng(1000) / 400;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      p = {
+        id: u.id, name: u.name, look: cleanLook(u.look), chips: u.chips, inPlay: 0, x, z, ry: Math.PI, mode: 'eyes', table: null, seat: -1, stand: -1,
+        conn, goneAt: 0, focus: { x, z }, seen: new Set(), tables: new Map(), moved: true, info: true, moves: 0,
+      };
+      this.players.set(u.id, p);
+    }
+    p.info = true;
+    this.send(p, { t: 'hello', me: { ...this.pub(p), chips: p.chips, inPlay: p.inPlay }, online: this.online(), refill: { below: REFILL_BELOW, to: REFILL_TO } });
+    this.send(p, this.list());
+    this.presence(p);
+    this.tablesFor(p, this.now());
+    return p;
+  }
+  drop(p: Player, conn: Conn) {
+    if (p.conn !== conn) return;
+    p.conn = null; p.goneAt = this.now(); p.info = true;
+  }
+  online() { let n = 0; for (const p of this.players.values()) if (p.conn) n++; return n; }
+
+  private pub(p: Player) {
+    return { id: p.id, name: p.name, look: p.look, x: +p.x.toFixed(2), z: +p.z.toFixed(2), ry: +p.ry.toFixed(2), table: p.table?.id ?? 0, seat: p.seat, stand: p.stand, mode: p.mode, away: !p.conn };
+  }
+  private send(p: Player, o: unknown) { p.conn?.send(typeof o === 'string' ? o : JSON.stringify(o)); }
+  private sendMe(p: Player) { this.send(p, { t: 'me', chips: p.chips, inPlay: p.inPlay }); }
+
+  private getUp(p: Player) {
+    const t = p.table;
+    if (!t) return;
+    const pose = this.seatPose(p)!;
+    const now = this.now();
+    (t.leave as (pid: number, now?: number) => void).call(t, p.id, now);
+    p.table = null; p.seat = p.stand = -1;
+    // Back to the aisle in front of the table.
+    const tp = tablePose(t.game, t.idx), w = WINGS[t.game];
+    const along = pose.x * w.dx + pose.z * w.dz, lat = (tp.x * -w.dz + tp.z * w.dx) > 0 ? 1.7 : -1.7;
+    p.x = w.dx * along - w.dz * lat; p.z = w.dz * along + w.dx * lat; p.ry = tp.ry + Math.PI;
+    p.info = true; this.listDirty = true;
+    if (p.mode === 'close') p.mode = 'eyes';
+  }
+  seatPose(p: Player): Pose | null {
+    if (!p.table) return null;
+    const s = p.seat >= 0 ? SEATS[p.table.game][p.seat]! : STANDS[p.stand]!;
+    return toWorld(tablePose(p.table.game, p.table.idx), s.x, s.z, s.ry);
+  }
+  private goTo(p: Player, m: any) {
+    const game = m.game as Game;
+    let t: Table | undefined;
+    if (m.table) t = this.tables.get(Number(m.table));
+    else if (!GAMES.includes(game)) throw new Refuse('unknown');
+    else if (m.solo) {
+      if (p.table?.solo === p.id && p.table.game === game) return;
+    } else t = this.of(game).filter((x) => x.freeSeats() > 0 && x !== p.table).sort((a, b) => b.people().length - a.people().length || a.idx - b.idx)[0];
+    if (!t && !m.solo && !m.table) t = this.open(game, null);
+    if (!t && m.table) throw new Refuse('no_table');
+    if (t && t.solo !== null && t.solo !== p.id) throw new Refuse('private');
+    if (t && t === p.table && !m.stand && m.seat === undefined) return;
+    // Check the new place before leaving the old one.
+    if (t && t !== p.table) {
+      if (m.stand ? !t.stands.includes(null) : Number.isInteger(m.seat) ? t.seats[m.seat] !== null : t.freeSeats() === 0 && t.solo !== p.id) throw new Refuse(m.stand ? 'full' : 'seat_taken');
+    }
+    this.getUp(p);
+    if (!t) t = this.open(game, p.id);
+    try {
+      if (m.stand) p.stand = t.stand(p.id);
+      else p.seat = t.sit(p.id, Number.isInteger(m.seat) ? m.seat : undefined);
+    } catch (e) { p.info = true; throw e; }
+    p.table = t; t.emptySince = 0;
+    const s = this.seatPose(p)!;
+    p.x = s.x; p.z = s.z; p.ry = s.ry; p.focus = { x: s.x, z: s.z };
+    p.info = true; this.listDirty = true;
+    this.sweepTables(this.now());
+  }
+
+  handle(p: Player, m: any) {
+    try {
+      switch (m?.t) {
+        case 'move': {
+          if (p.table || p.mode === 'float') return; // the character stays where it is
+          const x = Number(m.x), z = Number(m.z), ry = Number(m.ry);
+          if (![x, z, ry].every(Number.isFinite)) return;
+          if (Math.hypot(x - p.x, z - p.z) > 6 || !walkable(x, z, this.places())) { this.send(p, { t: 'at', x: p.x, z: p.z }); return; }
+          p.x = x; p.z = z; p.ry = ry % (Math.PI * 2); p.moved = true;
+          return;
+        }
+        case 'look': { const ry = Number(m.ry); if (Number.isFinite(ry) && p.table) { p.ry = ry % (Math.PI * 2); p.moved = true; } return; }
+        case 'focus': { // where this person's eyes are, which decides what is sent to them
+          const x = Number(m.x), z = Number(m.z);
+          if (Number.isFinite(x) && Number.isFinite(z)) p.focus = { x, z };
+          return;
+        }
+        case 'mode': if (['eyes', 'close', 'float'].includes(m.mode) && m.mode !== p.mode) { p.mode = m.mode; p.info = true; } return;
+        case 'goto': this.goTo(p, m); return;
+        case 'getup': this.getUp(p); return;
+        case 'look_as': p.look = cleanLook(m.look); p.info = true; this.write(this.store.setLook(p.id, p.look)); return;
+        case 'refill':
+          if (p.chips + p.inPlay >= REFILL_BELOW) throw new Refuse('enough');
+          this.owe(p.id, REFILL_TO - p.chips);
+          p.chips = REFILL_TO; this.sendMe(p);
+          return;
+        case 'act': if (!p.table) throw new Refuse('no_table'); p.table.act(p.id, m.a ?? {}, this.now()); return;
+        case 'ping': this.send(p, { t: 'pong', c: m.c }); return;
+      }
+    } catch (e) {
+      if (e instanceof Refuse) this.send(p, { t: 'no', why: e.message });
+      else throw e;
+    }
+  }
+
+  // ---- what each client gets
+  private grid = new Map<string, Player[]>();
+  private presence(p: Player) {
+    if (!p.conn) return;
+    const c = 17, gx = Math.round(p.focus.x / c), gz = Math.round(p.focus.z / c);
+    const near: [number, Player][] = [];
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) for (const q of this.grid.get(gx + i + ',' + (gz + j)) ?? []) {
+      const d = Math.hypot(q.x - p.focus.x, q.z - p.focus.z);
+      if (d < SEE && q !== p) near.push([q.table && q.table === p.table ? -1 : d, q]);
+    }
+    if (near.length > SEE_MAX) { near.sort((a, b) => a[0] - b[0]); near.length = SEE_MAX; }
+    const add: unknown[] = [], mv: unknown[] = [], now = new Set<number>([p.id]);
+    for (const [, q] of near) {
+      now.add(q.id);
+      if (!p.seen.has(q.id) || q.info) add.push(this.pub(q));
+      else if (q.moved) mv.push([q.id, +q.x.toFixed(2), +q.z.toFixed(2), +q.ry.toFixed(2)]);
+    }
+    if (p.info) add.push(this.pub(p));
+    const gone = [...p.seen].filter((id) => !now.has(id));
+    p.seen = now;
+    if (add.length || mv.length || gone.length) this.send(p, { t: 'people', add, mv, gone });
+  }
+  private tablesFor(p: Player, now: number, changed?: Set<Table>) {
+    if (!p.conn) return;
+    const near: [number, Table][] = [];
+    for (const t of this.tables.values()) {
+      const a = this.poseOf(t);
+      const d = t === p.table ? -1 : Math.hypot(a.x - p.focus.x, a.z - p.focus.z);
+      if (d < TABLES_NEAR) near.push([d, t]);
+    }
+    near.sort((a, b) => a[0] - b[0]);
+    const keep = new Set<number>();
+    for (const [, t] of near.slice(0, TABLES_MAX)) {
+      keep.add(t.id);
+      if (p.tables.has(t.id) && changed && !changed.has(t)) continue;
+      const v = t.view(p.id, now);
+      const key = JSON.stringify({ ...v, left: 0, air: 0, s: t.seats, d: t.stands, u: t.until });
+      if (p.tables.get(t.id) === key) continue;
+      p.tables.set(t.id, key);
+      this.send(p, { t: 'table', id: t.id, seats: t.seats, stands: t.stands, s: v });
+    }
+    for (const id of p.tables.keys()) if (!keep.has(id)) p.tables.delete(id);
+  }
+  private poses = new Map<number, Pose>();
+  private poseOf(t: Table) { let a = this.poses.get(t.id); if (!a) this.poses.set(t.id, (a = tablePose(t.game, t.idx))); return a; }
+
+  tick() {
+    const now = this.now();
+    const changed = new Set<Table>();
+    for (const t of this.tables.values()) {
+      t.tick(now);
+      if (t.dirty) { t.dirty = false; changed.add(t); }
+    }
+    if (now - this.lastPush > 1500 && this.owed.size) { this.lastPush = now; void this.push(); }
+    if (now - this.lastSweep > 1000) {
+      this.lastSweep = now;
+      for (const p of this.players.values()) {
+        if (p.conn || now - p.goneAt < GRACE_MS) continue;
+        if (p.table) this.getUp(p);
+        if (p.inPlay === 0 && !this.owed.has(p.id) && !this.sending) this.players.delete(p.id); // chips still on a table keep the player until they are paid
+      }
+      this.sweepTables(now);
+      for (const id of this.poses.keys()) if (!this.tables.has(id)) this.poses.delete(id);
+    }
+    const slow = now - this.lastPresence >= 180;
+    if (changed.size || slow) for (const p of this.players.values()) this.tablesFor(p, now, changed);
+    if (slow) {
+      this.lastPresence = now;
+      this.grid.clear();
+      for (const p of this.players.values()) {
+        const k = Math.round(p.x / 17) + ',' + Math.round(p.z / 17);
+        const a = this.grid.get(k); if (a) a.push(p); else this.grid.set(k, [p]);
+      }
+      for (const p of this.players.values()) this.presence(p);
+      for (const p of this.players.values()) p.moved = p.info = false;
+      if (this.listDirty) {
+        this.listDirty = false;
+        const text = JSON.stringify({ ...this.list(), online: this.online() });
+        for (const p of this.players.values()) this.send(p, text);
+      }
+    }
+  }
+}

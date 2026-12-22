@@ -1,0 +1,147 @@
+import { SEATS, STANDS, type Game } from '../../shared/layout.ts';
+
+/** Chips move only through this, so a table can never pay from nowhere or take what isn't there. */
+export interface Bank {
+  /** Takes a stake out of the player's chips. False when they don't have it. */
+  take(pid: number, amount: number): boolean;
+  /** Ends a stake: `payout` is everything that comes back, the stake included. */
+  settle(pid: number, stake: number, payout: number): void;
+  connected(pid: number): boolean;
+}
+export type Rng = (n: number) => number; // whole number in 0..n-1
+
+export class Refuse extends Error {}
+export const MIN_BET = 5;
+export const MAX_BET = 10_000;
+export function amount(v: unknown): number {
+  if (!Number.isInteger(v) || (v as number) < MIN_BET || (v as number) > MAX_BET || (v as number) % 5) throw new Refuse('bad_amount');
+  return v as number;
+}
+
+export abstract class Table {
+  seats: (number | null)[];
+  stands: (number | null)[] = [];
+  phase = 'bet';
+  /** When the current phase ends, or 0 when nothing is running. */
+  until = 0;
+  round = 1;
+  dirty = true;
+  emptySince = 0;
+  ready = new Set<number>();
+  constructor(readonly id: number, readonly game: Game, readonly idx: number, readonly solo: number | null, protected bank: Bank, protected rng: Rng) {
+    this.seats = SEATS[game].map(() => null);
+    if (game === 'blackjack' && solo === null) this.stands = STANDS.map(() => null);
+  }
+  people(): number[] { return [...this.seats, ...this.stands].filter((p): p is number => p !== null); }
+  has(pid: number) { return this.seats.includes(pid) || this.stands.includes(pid); }
+  freeSeats() { return this.solo === null ? this.seats.filter((s) => s === null).length : 0; }
+  sit(pid: number, seat?: number): number {
+    if (this.solo !== null && this.solo !== pid) throw new Refuse('private');
+    let s = seat ?? -1;
+    if (s < 0) { // the middle chairs first
+      const mid = (this.seats.length - 1) / 2;
+      s = this.seats.map((_, i) => i).filter((i) => this.seats[i] === null).sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0] ?? -1;
+    }
+    if (s < 0 || s >= this.seats.length || this.seats[s] !== null) throw new Refuse('seat_taken');
+    this.seats[s] = pid;
+    this.dirty = true;
+    return s;
+  }
+  stand(pid: number): number {
+    const s = this.stands.indexOf(null);
+    if (s < 0) throw new Refuse('full');
+    this.stands[s] = pid;
+    this.dirty = true;
+    return s;
+  }
+  /** The player gets up. Tables that need to finish the player's hand first override this. */
+  leave(pid: number) {
+    this.seats = this.seats.map((p) => (p === pid ? null : p));
+    this.stands = this.stands.map((p) => (p === pid ? null : p));
+    this.ready.delete(pid);
+    this.dirty = true;
+  }
+  /** True while closing the table would lose somebody's bet. */
+  abstract busy(): boolean;
+  abstract act(pid: number, a: any, now: number): void;
+  abstract tick(now: number): void;
+  /** What this viewer may see. Anything that must stay hidden is left out here, on the server. */
+  abstract view(pid: number, now: number): Record<string, unknown>;
+  protected left(now: number) { return this.until ? Math.max(0, this.until - now) : 0; }
+}
+
+/** Shared by roulette and the wheel of fortune: everyone bets on spots, one result pays them all. */
+export abstract class SpotTable extends Table {
+  bets = new Map<number, Map<string, number>>();
+  result: number | null = null;
+  history: number[] = [];
+  wins = new Map<number, { stake: number; back: number }>();
+  protected abstract BET_MS: number;
+  protected abstract SPIN_MS: number;
+  protected SHOW_MS = 5500;
+  protected abstract known(spot: string): boolean;
+  protected abstract draw(): number;
+  /** How many times the stake comes back, the stake included; 0 when the bet lost. */
+  protected abstract returns(spot: string, result: number): number;
+
+  busy() { return this.bets.size > 0 && this.phase !== 'show'; }
+  stakeOf(pid: number) { let t = 0; for (const v of this.bets.get(pid)?.values() ?? []) t += v; return t; }
+  act(pid: number, a: any, now: number) {
+    if (this.phase !== 'bet') throw new Refuse('closed');
+    if (a.t === 'bet') {
+      const n = amount(a.amt), spot = String(a.spot);
+      if (!this.known(spot)) throw new Refuse('bad_bet');
+      const mine = this.bets.get(pid) ?? new Map<string, number>();
+      if ((mine.get(spot) ?? 0) + n > MAX_BET) throw new Refuse('max_bet');
+      if (!this.bank.take(pid, n)) throw new Refuse('no_chips');
+      mine.set(spot, (mine.get(spot) ?? 0) + n);
+      this.bets.set(pid, mine);
+      this.ready.delete(pid);
+      if (!this.until && this.solo === null) this.until = now + this.BET_MS;
+    } else if (a.t === 'clear') {
+      const s = this.stakeOf(pid);
+      if (s) { this.bank.settle(pid, s, s); this.bets.delete(pid); }
+      this.ready.delete(pid);
+      if (!this.bets.size) this.until = 0;
+    } else if (a.t === 'ready') {
+      if (!this.bets.has(pid)) throw new Refuse('no_bet');
+      this.ready.add(pid);
+    } else throw new Refuse('unknown');
+    this.dirty = true;
+  }
+  tick(now: number) {
+    if (this.phase === 'bet') {
+      if (!this.bets.size) return;
+      const all = [...this.bets.keys()].every((p) => this.ready.has(p) || !this.bank.connected(p) || !this.has(p));
+      const early = all && (this.solo !== null ? this.ready.size > 0 || !this.has(this.solo) : true);
+      if (!early && !(this.until && now >= this.until)) return;
+      this.result = this.draw();
+      this.phase = 'spin'; this.until = now + this.SPIN_MS; this.ready.clear(); this.dirty = true;
+    } else if (now >= this.until) {
+      if (this.phase === 'spin') {
+        this.wins.clear();
+        for (const [pid, m] of this.bets) {
+          let stake = 0, back = 0;
+          for (const [spot, v] of m) { stake += v; back += v * this.returns(spot, this.result!); }
+          this.bank.settle(pid, stake, back);
+          this.wins.set(pid, { stake, back });
+        }
+        this.history = [this.result!, ...this.history].slice(0, 14);
+        this.phase = 'show'; this.until = now + this.SHOW_MS;
+      } else {
+        this.bets.clear(); this.wins.clear(); this.phase = 'bet'; this.until = 0; this.round++;
+      }
+      this.dirty = true;
+    }
+  }
+  view(_pid: number, now: number) {
+    return {
+      phase: this.phase, left: this.left(now), round: this.round, history: this.history,
+      total: this.phase === 'spin' ? this.SPIN_MS : 0,
+      result: this.phase === 'bet' ? null : this.result, // drawn only after betting has closed
+      bets: [...this.bets].flatMap(([p, m]) => [...m].map(([spot, amt]) => [p, spot, amt])),
+      ready: [...this.ready],
+      wins: [...this.wins].map(([p, w]) => [p, w.stake, w.back]),
+    };
+  }
+}
