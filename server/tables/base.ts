@@ -74,6 +74,8 @@ export abstract class Table {
   handOver(pid: number, now: number): boolean { if (!this.pending(pid)) return false; this.bots.add(pid); this.botTurn(pid, now); this.dirty = true; return true; }
   /** The bot has just taken over, maybe in the middle of this player's turn. */
   protected botTurn(_pid: number, _now: number) { /* most games have no turns */ }
+  /** Alone at a table there is no need to wait until the results are over. */
+  skip(pid: number, now: number) { if (this.phase === 'show' && this.solo === pid && this.until > now) { this.until = now; this.dirty = true; } }
   /** True while closing the table would lose somebody's bet. */
   abstract busy(): boolean;
   abstract act(pid: number, a: any, now: number): void;
@@ -91,7 +93,7 @@ export abstract class SpotTable extends Table {
   wins = new Map<number, { stake: number; back: number }>();
   protected abstract BET_MS: number;
   protected abstract SPIN_MS: number;
-  protected SHOW_MS = 5500;
+  protected SHOW_MS = 9500;
   protected abstract known(spot: string): boolean;
   protected abstract draw(): number;
   /** How many times the stake comes back, the stake included; 0 when the bet lost. */

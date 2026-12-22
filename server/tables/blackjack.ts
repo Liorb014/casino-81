@@ -179,7 +179,7 @@ export class Blackjack extends Table {
       for (const b of h.backs) pay(b.pid, b.amt, Math.floor(b.amt * mult));
     }
     this.phase = 'show';
-    this.after(6000, now, () => {
+    this.after(10_000, now, () => {
       this.spots.forEach((s, i) => { if (s?.leaving && this.seats[i] === s.pid) this.seats[i] = null; });
       this.spots = this.seats.map(() => null);
       this.dealer = []; this.holeShown = false; this.wins.clear();

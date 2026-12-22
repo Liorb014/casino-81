@@ -296,7 +296,7 @@ export class Casino implements Bank {
           this.owe(p.id, REFILL_TO - p.chips);
           p.chips = REFILL_TO; this.sendMe(p);
           return;
-        case 'act': if (!p.table) throw new Refuse('no_table'); p.table.act(p.id, m.a ?? {}, this.now()); return;
+        case 'act': if (!p.table) throw new Refuse('no_table'); if (m.a?.t === 'next') { p.table.skip(p.id, this.now()); return; } p.table.act(p.id, m.a ?? {}, this.now()); return;
         case 'ping': this.send(p, { t: 'pong', c: m.c }); return;
       }
     } catch (e) {

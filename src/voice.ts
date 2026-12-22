@@ -37,7 +37,9 @@ registerProcessor('mic', Mic); registerProcessor('out', Out);`;
 export class Voice {
   group = 0; muted = false; level = 0;
   /** When each person was last heard. */
-  heard = new Map<number, number>();
+  heard = new Map<number, number>(); private loud = new Map<number, number>();
+  /** How loud somebody in the call is right now, 0 to 1, for the lips of their character. */
+  mouth(id: number, me: boolean) { const v = !this.group ? 0 : me ? (this.quiet < 3 ? this.level : 0) : performance.now() - (this.heard.get(id) ?? -999) < 220 ? this.loud.get(id) ?? 0 : 0; return Math.min(1, Math.max(0, v - 0.006) * 9) ** 0.6; }
   private ctx: AudioContext | null = null; private stream: MediaStream | null = null; private out: AudioWorkletNode | null = null; private gain: GainNode | null = null; private coder = new Coder(); private quiet = 99; private floor = 0.004;
   constructor(private send: (b: Uint8Array<ArrayBuffer>) => void) {}
   /** Asks for the microphone. Must start from a tap. */
@@ -61,6 +63,6 @@ export class Voice {
     // Silence isn't sent. A little is sent after each word, so that its end isn't cut.
     this.quiet = r > Math.max(0.006, this.floor * 2.2) ? 0 : this.quiet + 1; if (!this.group || this.muted || this.quiet > 10) return; this.send(this.coder.encode(f));
   }
-  play(id: number, b: Uint8Array) { if (!this.out || b[0] !== 1 || b.length < 8) return; this.heard.set(id, performance.now()); this.out.port.postMessage([id, Coder.decode(b)]); }
+  play(id: number, b: Uint8Array) { if (!this.out || b[0] !== 1 || b.length < 8) return; this.heard.set(id, performance.now()); const f = Coder.decode(b); let s = 0; for (const v of f) s += v * v; this.loud.set(id, Math.sqrt(s / f.length)); this.out.port.postMessage([id, f]); }
   stop() { this.group = 0; this.heard.clear(); this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null; this.out = this.gain = null; if (this.ctx) void this.ctx.close(); this.ctx = null; this.muted = false; this.level = 0; }
 }

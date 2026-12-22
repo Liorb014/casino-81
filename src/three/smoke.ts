@@ -6,7 +6,7 @@ export const ss = (a: number, b: number, t: number) => { const k = Math.min(1, M
 export const screen = { h: 800 };
 const SIZE = [{ r: 0, l: 0, in: 0 }, { r: 0.0042, l: 0.086, in: 0.024 }, { r: 0.0088, l: 0.135, in: 0.046 }];
 /** How far along the fingers it is held, and towards the index finger. */
-export const HOLD = { f: 0.108, s: 0.012 }, INSET = [0, 0.024, 0.046];
+export const HOLD = { f: 0.108, s: [0, 0.0208, 0.0213] }, GRIP = [0, 0.0062, 0.0152], INSET = [0, 0.024, 0.046];
 let mats: Record<'paper' | 'filter' | 'leaf' | 'band' | 'ash' | 'glass' | 'gold' | 'pole', THREE.MeshStandardMaterial> | null = null;
 const M = () => (mats ??= {
   paper: new THREE.MeshStandardMaterial({ color: '#f6f3ec', roughness: 0.9 }), filter: new THREE.MeshStandardMaterial({ color: '#c98a45', roughness: 0.9 }), leaf: new THREE.MeshStandardMaterial({ color: '#5a3218', roughness: 0.75 }), band: new THREE.MeshStandardMaterial({ color: '#d8a93c', metalness: 0.8, roughness: 0.3 }),

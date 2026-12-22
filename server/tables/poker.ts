@@ -137,7 +137,7 @@ export class Poker extends Table {
     this.wins.clear();
     for (const p of this.hand) { p.bet = 0; if (p.pid === DEALER) continue; this.bank.settle(p.pid, p.put, p.won); if (p.put) this.wins.set(p.pid, { stake: p.put, back: p.won }); }
     this.phase = 'show';
-    this.after(this.shown ? 7000 : 3200, now, () => { this.hand = []; this.board = []; this.wins.clear(); this.shown = false; this.phase = 'wait'; this.until = 0; this.step = null; this.round++; this.dirty = true; });
+    this.after(this.shown ? 11_000 : 5500, now, () => { this.hand = []; this.board = []; this.wins.clear(); this.shown = false; this.phase = 'wait'; this.until = 0; this.step = null; this.round++; this.dirty = true; });
   }
   /** The dealer knows only its own two cards and the board, like any player, and guesses how good they are by trying out what could come. */
   private dealerPlays(p: P, now: number, calm = false) {

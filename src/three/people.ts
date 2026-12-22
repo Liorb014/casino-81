@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FACE_FROM, LINE_END, LINE_S, LineShow, RED_FROM, grains, powderMat, type Fit, type Spot } from './line.ts';
-import { HOLD, INSET, SmokeShow, ss, type Tray } from './smoke.ts';
+import { GRIP, HOLD, INSET, SmokeShow, ss, type Tray } from './smoke.ts';
 import { DrinkShow } from './drink.ts';
 import { EMOTES, SMOKE_MS, type Emote } from '../../shared/emotes.ts';
 import { COLORS, HAIR_COLORS, SKINS, type Look } from '../../shared/look.ts';
@@ -132,7 +132,7 @@ export class Person {
   private bones: THREE.Bone[] = [];
   private hi!: THREE.SkinnedMesh; private lo!: THREE.SkinnedMesh;
   private mat: THREE.MeshStandardMaterial;
-  private u = { pal: { value: [] as THREE.Color[] }, noHead: { value: 0 }, jaw: { value: 0 }, red: { value: 0 } };
+  private u = { pal: { value: [] as THREE.Color[] }, noHead: { value: 0 }, jaw: { value: 0 }, puck: { value: 0 }, grip: { value: 0 }, handL: { value: new THREE.Vector3() }, red: { value: 0 } };
   private t = Math.random() * 10;
   private phase = 0;
   private blend = 0; // 0 standing, 1 sitting
@@ -148,11 +148,15 @@ export class Person {
     this.look = look;
     this.mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6, metalness: 0 });
     this.mat.onBeforeCompile = (s) => {
-      s.uniforms['uPal'] = this.u.pal; s.uniforms['uNoHead'] = this.u.noHead; s.uniforms['uRed'] = this.u.red; s.uniforms['uJaw'] = this.u.jaw;
+      s.uniforms['uPal'] = this.u.pal; s.uniforms['uNoHead'] = this.u.noHead; s.uniforms['uRed'] = this.u.red; s.uniforms['uJaw'] = this.u.jaw; s.uniforms['uPuck'] = this.u.puck; s.uniforms['uGrip'] = this.u.grip; s.uniforms['uHandL'] = this.u.handL;
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\nconst vec3 HC = vec3(0., 1.668, .002); const float HS = 1.13;\nattribute float reg; uniform vec3 uPal[17]; uniform float uNoHead, uJaw; varying vec3 vPal; varying vec3 vMou; varying float vRo; varying float vSkin; varying vec4 vEye;\nconst float RO[17] = float[17](${ROUGH.map((r) => r.toFixed(2)).join()});`)
+        .replace('#include <common>', `#include <common>\nconst vec3 HC = vec3(0., 1.668, .002); const float HS = 1.13; const vec3 FING = vec3(${REST_L.x}, ${REST_L.y}, 0.), PALM = vec3(${PALM_L.x}, ${PALM_L.y}, 0.);\nattribute float reg; uniform vec3 uPal[17]; uniform float uNoHead, uJaw, uPuck, uGrip; uniform vec3 uHandL; varying vec3 vPal; varying vec3 vMou; varying float vRo; varying float vSkin; varying vec4 vEye;\nconst float RO[17] = float[17](${ROUGH.map((r) => r.toFixed(2)).join()});`)
         // The mouth: what is below the line between the lips goes down with the jaw. The thin dark strip on that line is stretched into the opening.
         .replace('#include <begin_vertex>', `#include <begin_vertex>
+ // Something thin is held between the index and the middle finger: they open from the knuckles, just as far as it is thick.
+ if (uGrip > 0. && reg < 127.5 && position.x > 0.) { vec3 p = position - uHandL; float al = dot(p, FING), k = max(0., al - .074) / .034; if (k > 0. && al < .19 && abs(dot(p, PALM)) < .034 && abs(p.z) < .05) transformed.z += (p.z > .0187 * (1. + .1 * k) ? .55 : -.45) * uGrip * k; }
+ // Lips drawn together and forward.
+ if (uPuck > 0. && reg > 127.5) { vec3 q = (position - HC) / HS; float w = exp(-pow(q.x / .034, 2.) - pow((q.y + .0605) / .02, 2.)) * smoothstep(.02, .07, q.z) * uPuck; transformed.x -= position.x * .46 * w; transformed.y += (q.y + .0605) * HS * .3 * w; transformed.z += .0095 * w; }
  vMou = vec3(0.); if (uJaw > 0. && reg > 127.5) { vec3 q = (position - HC) / HS; float u = abs(q.x) / .0232, below = -.0605 + .0022 * min(u * u, 1.44) - q.y, lo = step(0., below), at = max(0., 1. - u * u), wide = exp(-pow(q.x / .05, 2.)) * smoothstep(-.02, .05, q.z);
   float k = lo * mix(pow(at, .6), wide, smoothstep(.002, .034, below)) * smoothstep(-.17, -.115, q.y); vMou = vec3(lo, step(abs(below), .006) * step(u, .97) * step(.03, q.z), float(int(reg - 128. + .5) == 16)); transformed.y -= k * uJaw; transformed.z -= k * uJaw * .28; }`)
         .replace('#include <project_vertex>', `float hd = step(127.5, reg); int ri = int(reg - hd * 128. + .5); vPal = uPal[ri]; vRo = RO[ri]; vSkin = ri == 0 ? 1. : 0.; vEye = vec4(normal, ri == 2 ? 1. : 0.);\n if (hd * uNoHead > .5) transformed = vec3(0., -9., 0.);\n#include <project_vertex>`);
@@ -160,7 +164,7 @@ export class Person {
         .replace('#include <common>', `#include <common>
 varying vec3 vPal; varying float vRo; varying float vSkin; varying vec4 vEye; uniform float uRed, uJaw; varying vec3 vMou;
 ${VEINS}`)
-        .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vPal; vec3 pal = vPal; if (uJaw > .001 && vMou.y > .5 && vMou.x > .01 && vMou.x < .99) { if (vMou.z < .5) discard; diffuseColor.rgb = pal = vMou.x < .27 ? vec3(.86, .83, .77) : mix(vec3(.045, .008, .01), vec3(.42, .09, .09), smoothstep(.6, .8, vMou.x)); } if (uRed > .5 && vEye.w > .99) { vec4 v = veins(normalize(vEye.xyz)); diffuseColor.rgb = pal = mix(pal, v.rgb, v.a); }')
+        .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vPal; vec3 pal = vPal; if (uJaw > .001 && vMou.y > .5 && vMou.x > .01 && vMou.x < .99) { if (vMou.z < .5) discard; diffuseColor.rgb = pal = vMou.x < .27 * smoothstep(.005, .016, uJaw) ? vec3(.86, .83, .77) : mix(vec3(.045, .008, .01), vec3(.42, .09, .09), smoothstep(.6, .8, vMou.x)); } if (uRed > .5 && vEye.w > .99) { vec4 v = veins(normalize(vEye.xyz)); diffuseColor.rgb = pal = mix(pal, v.rgb, v.a); }')
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vRo;')
         // Light passes a little through skin, and cloth is brighter at a grazing angle.
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n float rim = pow(1. - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.);\n totalEmissiveRadiance += pal * mix(vec3(.10), vec3(.16, .055, .035) + .10, vSkin) * (.25 + rim * 1.4);`);
@@ -178,7 +182,7 @@ ${VEINS}`)
       this.bones[i]!.position.set(p[0] - o[0]!, p[1] - o[1]!, p[2] - o[2]!);
       if (pi >= 0) this.bones[pi]!.add(this.bones[i]!);
     });
-    this.root.add(this.bones[0]!);
+    this.root.add(this.bones[0]!); this.u.handL.value.fromArray(rest[B_HAND_L]!);
     this.bones[0]!.updateMatrixWorld(true);
     const inv = rest.map((p) => new THREE.Matrix4().makeTranslation(-p[0], -p[1], -p[2]));
     const sk = new THREE.Skeleton(this.bones, inv);
@@ -228,7 +232,7 @@ ${VEINS}`)
     const w = mid.addScaledVector(f, -0.088).addScaledVector(n, -s.r - 0.018); T.lerp(this.toChest(w), k); F.lerp(this.toChest(f, true), k); N.lerp(this.toChest(n, true), k); P.lerp(this.toChest(new THREE.Vector3(-0.9, -0.9, -0.1), true), k);
   }
   endSmoke() { if (this.smoke && this.smoke.end < 0) this.smoke.end = 0; }
-  private holdSmoke() { const s = this.smoke!; this.root.add(s.root); s.stick.position.copy(REST_L).multiplyScalar(HOLD.f); s.stick.position.z += HOLD.s; s.stick.quaternion.setFromUnitVectors(v1.set(0, 1, 0), v2.copy(PALM_L).negate()); this.bones[B_HAND_L]!.add(s.stick); }
+  private holdSmoke() { const s = this.smoke!; this.root.add(s.root); s.stick.position.copy(REST_L).multiplyScalar(HOLD.f); s.stick.position.z += HOLD.s[s.kind]!; s.stick.quaternion.setFromUnitVectors(v1.set(0, 1, 0), v2.copy(PALM_L).negate()); this.bones[B_HAND_L]!.add(s.stick); }
   /** The right arm alone, in this player's sleeve. In its own space +x runs along the fingers, +y out of the palm, and the fingertips are at 0. */
   armMesh() {
     const g = geometry(this.look, 0), P = g.attributes['position']!.array as Float32Array, B = g.attributes['skinIndex']!.array as Uint8Array, W = g.attributes['skinWeight']!.array as Uint8Array, I = g.index!.array, R = meta.rest[this.look.body ? 'f' : 'm'], o = new THREE.Vector3().fromArray(R[B_HAND_R]!).addScaledVector(REST_R, 0.142).addScaledVector(PALM_R, 0.022), zz = new THREE.Vector3().crossVectors(REST_R, PALM_R), own = (i: number) => { let w = 0; for (let j = 0; j < 4; j++) { const b = B[i * 4 + j]!; if (b === B_ARM_R || b === B_FORE_R || b === B_HAND_R) w += W[i * 4 + j]!; } return w > 128; };
@@ -237,6 +241,8 @@ ${VEINS}`)
     for (const i of idx) { let k = map.get(i); if (k === undefined) { k = map.size; map.set(i, k); v1.set(P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!).sub(o); const far = v1.dot(REST_R); pos.push(far < -0.36 ? -0.36 + (far + 0.36) * 3 : far, v1.dot(PALM_R), v1.dot(zz)); /* the sleeve goes on out of the picture */ v1.set(N.getX(i), N.getY(i), N.getZ(i)); nor.push(v1.dot(REST_R), v1.dot(PALM_R), v1.dot(zz)); reg.push(G.getX(i)); } out.push(k); }
     const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); q.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); q.setAttribute('reg', new THREE.Float32BufferAttribute(reg, 1)); q.setIndex(out); const m = new THREE.Mesh(q, this.mat); m.frustumCulled = false; return m;
   }
+  /** How loud this person is in the call now, 0 to 1. */
+  talk = 0; private said = 0;
   private folP = new THREE.Vector3(); private folT = 0; private folK = 0;
   /** The right hand goes to a point in the casino, for as long as this is called. */
   follow(p: THREE.Vector3) { this.folP.copy(p); this.folT = 0.06; }
@@ -292,7 +298,11 @@ ${VEINS}`)
     let em = this.em, e = 0, eLean = 0, ePitch = 0, eYaw = 0, eRoll = 0; const et = (this.emT += dt);
     if (em) { const D = EMOTES[em]; if (et >= D || this.pose === 'walk') em = this.em = null; else { e = Math.min(1, et * 4.5, (D - et) * 4); e = e * e * (3 - 2 * e); } }
     if (em === 'laugh') { eLean = 0.1 + Math.abs(Math.sin(et * 9)) * 0.05; ePitch = -0.34 + Math.sin(et * 18) * 0.05; } else if (em === 'facepalm') { ePitch = 0.36; eYaw = Math.sin(et * 5) * 0.16; } else if (em === 'bow') { eLean = 0.62 * ss(0.1, 0.9, et) * (1 - ss(1.4, 2.1, et)); ePitch = 0.25; } else if (em === 'dance') { eRoll = Math.sin(et * 6.3) * 0.13; ePitch = Math.abs(Math.sin(et * 6.3)) * 0.14 - 0.05; eYaw = Math.sin(et * 3.15) * 0.3; } else if (em === 'bang') { eLean = 0.12; ePitch = 0.12; } else if (em === 'kiss') { ePitch = -0.1; eLean = et > 0.8 ? 0.06 : 0; }
-    this.u.jaw.value = em === 'laugh' ? e * (0.014 + 0.012 * Math.abs(Math.sin(et * 9))) : 0;
+    // The mouth: laughing and cheering open it, a voice in the call moves it, and a kiss, a puff or a sip draws the lips together.
+    this.said += (this.talk * (0.62 + 0.38 * Math.sin(this.t * 17 + Math.sin(this.t * 7.3) * 2)) - this.said) * Math.min(1, dt * 20);
+    this.u.jaw.value = Math.max(em === 'laugh' ? e * (0.014 + 0.012 * Math.abs(Math.sin(et * 9))) : 0, this.cheerT > 0 ? 0.017 * Math.min(1, this.cheerT * 3) : 0, this.said > 0.03 ? this.said * 0.015 : 0);
+    this.u.puck.value = Math.max(em === 'kiss' ? ss(0.2, 0.5, et) * (1 - ss(1.0, 1.35, et)) : 0, this.smoke && !this.smoke.over ? this.smoke.mouth * 0.55 : 0, this.drink ? this.drink.lift * 0.5 : 0, this.said > 0.03 ? Math.max(0, Math.sin(this.t * 5.1)) * 0.5 : 0);
+    const grip = this.smoke && !this.smoke.over && this.smoke.end < 0 ? GRIP[this.smoke.kind]! : 0; this.u.grip.value += (grip - this.u.grip.value) * Math.min(1, dt * 10); if (grip === 0 && this.u.grip.value < 0.0003) this.u.grip.value = 0;
     const sm = this.smoke; if (sm && !sm.over) ePitch -= sm.head * 0.2;
     const dr = this.drink; if (dr) ePitch -= dr.tip * (dr.kind === 2 ? 0.5 : 0.22 + dr.angle * 0.12);
     const B = this.bones, t = this.t, sitting = this.pose === 'sit' ? 1 : 0;
@@ -396,7 +406,7 @@ ${VEINS}`)
     const m = sm.mouth * much; if (m > 0) {
       // The palm faces the face, and the cigarette goes from the lips outwards and a little down.
       const lip = this.inRoot(0.004, 0.033, 0.121, new THREE.Vector3()), up = this.inRoot(0.004 + 0.16, 0.033 - 0.22, 1.121, new THREE.Vector3()).sub(lip).normalize(); n.copy(up).negate(); f.set(-0.72, 0.68, 0.1); f.addScaledVector(n, -f.dot(n)).normalize(); const side = new THREE.Vector3().crossVectors(n, f);
-      w.copy(lip).addScaledVector(n, -INSET[sm.kind]!).addScaledVector(f, -HOLD.f).addScaledVector(side, -HOLD.s); go(m, 0.9, -1, 0.1);
+      w.copy(lip).addScaledVector(n, -INSET[sm.kind]!).addScaledVector(f, -HOLD.f).addScaledVector(side, -HOLD.s[sm.kind]!); go(m, 0.9, -1, 0.1);
     }
     const a = sm.toTray * much; if (a > 0) { const t = sit > 0.5 && this.tray ? this.tray : { x: 0.36, y: 0.86, z: 0.36 }; w.set(t.x - 0.055, t.y + 0.115 + sm.knock, t.z - 0.1); f.set(-0.02, -0.38, 1); n.set(-0.86, 0.5, 0.1); go(a, 1, -0.4, -0.4); }
   }

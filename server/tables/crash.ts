@@ -79,7 +79,7 @@ export class Crash extends Table {
         else this.bank.settle(pid, b.amt, 0);
       }
       this.history = [this.point, ...this.history].slice(0, 14);
-      this.phase = 'show'; this.until = now + 5000; this.dirty = true;
+      this.phase = 'show'; this.until = now + 8500; this.dirty = true;
     } else if (now >= this.until) {
       this.bets.clear(); this.phase = 'bet'; this.until = 0; this.round++; this.dirty = true;
     }

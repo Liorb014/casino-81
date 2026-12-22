@@ -51,8 +51,9 @@ export function split(amount: number, max = 14): number[] {
   for (let i = CHIPS.length - 1; i >= 0; i--) while (amount >= CHIPS[i]![0] && out.length < max) { out.push(i); amount -= CHIPS[i]![0]; }
   return out;
 }
-export interface Stack { x: number; y: number; z: number; amount: number }
-interface Flight { from: THREE.Vector3; to: THREE.Vector3; chips: number[]; t: number; d: number }
+/** `on` and `off` are the times between which the stack is there, for chips that are about to go or to come. */
+export interface Stack { x: number; y: number; z: number; amount: number; on?: number; off?: number }
+interface Flight { from: THREE.Vector3; to: THREE.Vector3; chips: number[]; t: number; d: number; low: number }
 export class ChipField {
   root = new THREE.Group();
   private mesh: THREE.InstancedMesh[] = [];
@@ -69,21 +70,25 @@ export class ChipField {
       this.root.add(m); this.mesh.push(m);
     }
   }
-  set(table: number, s: Stack[]) { this.stacks.set(table, s); this.dirty = true; }
+  /** Chips on their way are drawn larger when the table is seen from further off. */
+  big = 1; private sc = new THREE.Vector3(1, 1, 1);
+  private timed = 0;
+  set(table: number, s: Stack[]) { this.stacks.set(table, s); this.dirty = true; for (const x of s) this.timed = Math.max(this.timed, x.on ?? 0, x.off ?? 0); }
   drop(table: number) { if (this.stacks.delete(table)) this.dirty = true; }
-  fly(from: THREE.Vector3, to: THREE.Vector3, amount: number, d = 0.5, delay = 0) { if (this.flights.length < 60) this.flights.push({ from: from.clone(), to: to.clone(), chips: split(amount, 8), t: -delay / d, d }); }
+  fly(from: THREE.Vector3, to: THREE.Vector3, amount: number, d = 0.5, delay = 0, low = 0.2) { if (this.flights.length < 60) this.flights.push({ from: from.clone(), to: to.clone(), chips: split(amount, 8), t: -delay / d, d, low }); }
   update(dt: number) {
+    const now = performance.now(); if (this.timed) { this.dirty = true; if (now > this.timed + 50) this.timed = 0; }
     if (!this.dirty && !this.flights.length) return;
     const n = this.mesh.map(() => 0);
-    const put = (i: number, x: number, y: number, z: number, r: number, tilt = 0) => {
+    const put = (i: number, x: number, y: number, z: number, r: number, tilt = 0, by = this.one) => {
       if (n[i]! >= this.cap) return;
-      this.q.setFromEuler(this.e.set(tilt, r, 0)); this.m.compose(this.p.set(x, y, z), this.q, this.one); this.mesh[i]!.setMatrixAt(n[i]!++, this.m);
+      this.q.setFromEuler(this.e.set(tilt, r, 0)); this.m.compose(this.p.set(x, y, z), this.q, by); this.mesh[i]!.setMatrixAt(n[i]!++, this.m);
     };
-    for (const list of this.stacks.values()) for (const s of list) split(s.amount).forEach((c, k) => { const j = Math.sin(k * 12.9 + s.x * 78) * 0.0022; put(c, s.x + j, s.y + H * (k + 0.5), s.z - j * 0.7, k * 1.7 + s.x * 9); });
+    for (const list of this.stacks.values()) for (const s of list) if (now >= (s.on ?? 0) && now < (s.off ?? Infinity)) split(s.amount).forEach((c, k) => { const j = Math.sin(k * 12.9 + s.x * 78) * 0.0022; put(c, s.x + j, s.y + H * (k + 0.5), s.z - j * 0.7, k * 1.7 + s.x * 9); });
     for (const f of this.flights) {
       f.t += dt / f.d; if (f.t < 0 || f.t >= 1) continue;
-      const e = f.t * f.t * (3 - 2 * f.t);
-      f.chips.forEach((c, k) => put(c, f.from.x + (f.to.x - f.from.x) * e, f.from.y + (f.to.y - f.from.y) * e + Math.sin(f.t * Math.PI) * 0.2 + H * (k + 0.5), f.from.z + (f.to.z - f.from.z) * e, k + f.t * 5, Math.sin(f.t * Math.PI) * 0.5));
+      const e = f.t * f.t * (3 - 2 * f.t), b = 1 + (this.big - 1) * Math.min(1, f.t * 5, (1 - f.t) * 5); this.sc.setScalar(b);
+      f.chips.forEach((c, k) => put(c, f.from.x + (f.to.x - f.from.x) * e, f.from.y + (f.to.y - f.from.y) * e + Math.sin(f.t * Math.PI) * f.low + H * b * (k + 0.5), f.from.z + (f.to.z - f.from.z) * e, k + f.t * 5, Math.sin(f.t * Math.PI) * f.low * 2.5, this.sc));
     }
     const had = this.flights.length; this.flights = this.flights.filter((f) => f.t < 1);
     this.mesh.forEach((m, i) => { m.count = n[i]!; m.instanceMatrix.needsUpdate = true; m.visible = n[i]! > 0; });

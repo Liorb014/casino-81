@@ -4,7 +4,7 @@ import { t as tr } from '../i18n.ts';
 import { BJ, DEALER, PK, RL, SEATS, SL, bjPoint, pkPoint, slotX, tablePose, toWorld, type Game, type Pose } from '../../shared/layout.ts';
 import { randomLook, type Look } from '../../shared/look.ts';
 import { RBETS, WHEEL_ORDER, betAt } from '../../shared/roulette.ts';
-import { SLICES, SYMBOLS } from '../../shared/wheel.ts';
+import { PAYS, SLICES, SYMBOLS } from '../../shared/wheel.ts';
 import { MAX_X, multAt } from '../../shared/crash.ts';
 import { HAND_NAMES } from '../../shared/poker.ts';
 import { SPIN_MS, STRIP } from '../../shared/slots.ts';
@@ -170,7 +170,7 @@ export class TableView {
   private gone: Card[] = [];
   private extra: { update(now: number, dt: number, near: boolean): void } | null = null;
   private sign: THREE.Sprite | null = null; private signKey = '';
-  private tags = new Map<string, { s: THREE.Sprite; k: string }>();
+  private tags = new Map<string, { s: THREE.Sprite; k: string; big: number }>();
   private rings: THREE.Mesh[] = [];
   private busyUntil = 0; private nextReach = 0;
   private puck: THREE.Mesh | null = null;
@@ -245,24 +245,37 @@ export class TableView {
   private tag(key: string, text: string | null, x: number, y: number, z: number, o: { color?: string; bg?: string; h?: number; border?: string } = {}) {
     const old = this.tags.get(key), k = text === null ? '' : text + (o.color ?? '') + (o.bg ?? '');
     if (old && old.k !== k) { dropLabel(old.s); this.tags.delete(key); }
-    if (text !== null && this.tags.get(key)?.k !== k) { const s = label([{ s: text, size: 44, color: o.color }], { h: o.h ?? 0.075, bg: o.bg, border: o.border }); this.root.add(s); this.tags.set(key, { s, k }); }
+    if (text !== null && this.tags.get(key)?.k !== k) { const s = label([{ s: text, size: 44, color: o.color }], { h: o.h ?? 0.075, bg: o.bg, border: o.border }); this.root.add(s); this.tags.set(key, { s, k, big: 1 }); }
     this.tags.get(key)?.s.position.set(x, y, z);
   }
 
+  /** When the bets of this round began to be settled. */
+  private settled = 0;
+  /** Seconds since the result of this round came, or -1. */
+  get shown() { return this.settled ? (performance.now() - this.settled) / 1000 : -1; }
+  /** Lights up the number that came up, on the layout. */
+  private flash: THREE.Mesh | null = null;
+  /** Shows where a bet goes once the round is over: a lost one is drawn over to the dealer; a winning one is paid beside it, and then all of it goes to the player. */
+  private settleBet(st: Stack[], at: THREE.Vector3, bank: THREE.Vector3, pid: number, amt: number, back: number, ended: boolean, wait: number) {
+    const t = this.settled + wait * 1000, s = { x: at.x, y: at.y, z: at.z }, C = this.ctx.chips;
+    if (back <= 0) { st.push({ ...s, amount: amt, off: t }); if (ended) { C.fly(at, bank, amt, 1.15, wait, 0.07); const to = this.world(0, TOP_Y, 0).lerp(at, 0.55); setTimeout(() => { this.dealer.reach(to, 0.9); sound.chip(this.near()); }, wait * 1000 - 150); } return; }
+    const more = back - amt, side = this.world(0.075, 0, 0).sub(this.world(0, 0, 0)), by = at.clone().add(side), go = more > 0 ? 1.75 : 0.9; st.push({ ...s, amount: amt, off: t + go * 1000 }); if (more > 0) st.push({ x: by.x, y: by.y, z: by.z, amount: more, on: t + 950, off: t + go * 1000 });
+    if (!ended) return; if (more > 0) { C.fly(bank, by, more, 0.95, wait, 0.12); setTimeout(() => sound.chip(this.near()), wait * 1000 + 900); } C.fly(at, this.purse(pid), back, 0.95, wait + go, 0.1);
+  }
   /** New state from the server. */
   apply(m: TableMsg) {
-    const old = this.msg; this.msg = m; this.at = performance.now();
+    const old = this.msg; this.msg = m; this.at = performance.now(); if (m.s.phase === 'show' && old && old.s.phase !== 'show') this.settled = this.at; else if (m.s.phase !== 'show') this.settled = 0;
     const st: Stack[] = [], g = this.info.game, y = TOP_Y + 0.002, used = new Set<string>();
     const add = (x: number, z: number, amount: number, yy = y) => { const w = toWorld(this.pose, x, z); st.push({ x: w.x, y: yy, z: w.z, amount }); return new THREE.Vector3(w.x, yy, w.z); };
     const tag = (key: string, ...a: any[]) => { used.add(key); (this.tag as any)(key, ...a); };
-    if (g === 'blackjack') this.applyBlackjack(m, old, add, tag);
-    else if (g === 'poker') this.applyPoker(m, old, add, tag);
+    if (g === 'blackjack') this.applyBlackjack(m, old, add, tag, st);
+    else if (g === 'poker') this.applyPoker(m, old, add, tag, st);
     else if (g === 'slots') this.applySlots(m, old, tag);
     else if (g === 'crash') {
       const O = new Map<number, number>((old?.s.bets ?? []).map((b: any) => [b[0], b[1]]));
       for (const [p, amt, out, won] of m.s.bets as [number, number, number, number][]) {
         const i = m.seats.indexOf(p); if (i < 0) continue; const a = (i - 3) * ARC.step, x = Math.sin(a) * ARC.betR, z = ARC.cz + Math.cos(a) * ARC.betR;
-        const end = m.s.end !== null, pt = add(x, z, out ? won : end ? 0 : amt); if (old && amt > (O.get(p) ?? 0)) { this.lay(p, pt, amt - (O.get(p) ?? 0)); }
+        const end = m.s.end !== null, pt = add(x, z, end ? 0 : out ? won : amt); if (end) this.settleBet(st, pt, this.world(DEALER[g].x, TOP_Y + 0.03, DEALER[g].z + 0.3), p, out ? won : amt, out ? won : 0, old?.s.end === null, out ? 0.5 : 1.1); if (old && amt > (O.get(p) ?? 0)) { this.lay(p, pt, amt - (O.get(p) ?? 0)); }
         const was = old?.s.bets.find((b: any) => b[0] === p); if (out && was && !was[2]) { this.ctx.chips.fly(this.world(0, 1.2, -0.9), pt, won); if (p === this.ctx.me()) sound.win(); else sound.chip(this.near()); this.ctx.person(p)?.cheer(); }
         tag('b' + p, out ? `${out.toFixed(2)}x  +${money(won - amt)}` : end ? `-${money(amt)}` : money(amt), x, y + 0.2, z, { color: out ? '#7dffb0' : end ? '#ff8a8a' : '#fff' });
       }
@@ -272,13 +285,13 @@ export class TableView {
       const O = new Map<string, number>((old?.s.bets ?? []).map((b: any) => [b[0] + '|' + b[1], b[2]])), at = new Map<string, number>(); let mineTotal = 0;
       for (const [p, spot, amt] of m.s.bets as [number, string, number][]) {
         const [x, z] = this.betPoint(spot), n = at.get(spot) ?? 0; at.set(spot, n + 1);
-        const ox = n ? Math.cos(n * 2.4) * (g === 'roulette' ? 0.042 : 0.075) : 0, oz = n ? Math.sin(n * 2.4) * (g === 'roulette' ? 0.042 : 0.075) : 0, lost = m.s.phase === 'show' && !this.won(spot, m.s.result);
+        const ox = n ? Math.cos(n * 2.4) * (g === 'roulette' ? 0.042 : 0.075) : 0, oz = n ? Math.sin(n * 2.4) * (g === 'roulette' ? 0.042 : 0.075) : 0, show = m.s.phase === 'show', won = show && this.won(spot, m.s.result);
         if (p === this.ctx.me()) mineTotal += amt;
-        const was = O.get(p + '|' + spot) ?? 0, pt = add(x + ox, z + oz, lost ? 0 : amt);
+        const was = O.get(p + '|' + spot) ?? 0, pt = add(x + ox, z + oz, show ? 0 : amt);
         if (old && old.s.round === m.s.round && amt > was) { this.lay(p, pt, amt - was); }
-        if (lost && old?.s.phase === 'spin') this.ctx.chips.fly(pt, this.world(DEALER[g].x, TOP_Y, DEALER[g].z + 0.3), amt, 0.6, 0.6);
+        if (show) this.settleBet(st, pt, this.world(DEALER[g].x, TOP_Y + 0.02, DEALER[g].z + 0.3), p, amt, won ? amt * ((g === 'roulette' ? RBETS[spot]!.pay : PAYS[spot as '1']) + 1) : 0, old?.s.phase === 'spin', (won ? 1.5 : 0.8) + (g === 'roulette' ? 5.4 : 0));
       }
-      if (m.s.phase === 'show' && old?.s.phase === 'spin') for (const [p, stake, back] of m.s.wins as [number, number, number][]) { if (back > 0) this.ctx.chips.fly(this.world(DEALER[g].x, TOP_Y, DEALER[g].z + 0.3), this.purse(p), back, 0.8, 1.3); if (p === this.ctx.me()) back > stake ? sound.win() : sound.lose(); if (back > stake) this.ctx.person(p)?.cheer(); }
+      if (m.s.phase === 'show' && old?.s.phase === 'spin') for (const [p, stake, back] of m.s.wins as [number, number, number][]) setTimeout(() => { if (p === this.ctx.me()) back > stake ? sound.win() : sound.lose(); if (back > stake) this.ctx.person(p)?.cheer(); }, g === 'roulette' ? 5900 : 0);
       if (m.s.phase === 'spin' && old?.s.phase === 'bet') { this.dealer.reach(g === 'roulette' ? this.world(RL.wheelX + 0.45, TOP_Y + 0.05, -0.3) : this.world(1.0, 1.75, WZ + 0.1), 1.2); sound.spin(this.near()); }
     }
     for (const k of [...this.tags.keys()]) if (!used.has(k)) { dropLabel(this.tags.get(k)!.s); this.tags.delete(k); }
@@ -287,7 +300,7 @@ export class TableView {
   won(spot: string, r: number) { return this.info.game === 'roulette' ? RBETS[spot]!.nums.includes(r) : SLICES[r] === spot; }
   private near() { return this.ctx.hot && !!this.msg && (this.msg.seats.includes(this.ctx.me()) || this.msg.stands.includes(this.ctx.me())); }
 
-  private applyBlackjack(m: TableMsg, old: TableMsg | null, add: (x: number, z: number, a: number) => THREE.Vector3, tag: (...a: any[]) => void) {
+  private applyBlackjack(m: TableMsg, old: TableMsg | null, add: (x: number, z: number, a: number) => THREE.Vector3, tag: (...a: any[]) => void, st: Stack[]) {
     const S = m.s, now = performance.now(), y = TOP_Y + 0.003, want = new Map<string, { code: number; p: THREE.Vector3; q: THREE.Quaternion; order: number; at: THREE.Vector3 }>(), me = this.ctx.me();
     const live = S.spots.filter(Boolean).length, deal = S.phase === 'deal' && old?.s.phase === 'bet';
     let k = 0;
@@ -296,36 +309,36 @@ export class TableView {
       s.hands.forEach((h: any, hi: number) => {
         const off = s.hands.length > 1 ? (hi - (s.hands.length - 1) / 2) * (own ? 0.24 : 0.2) : 0;
         for (let i = 0; i < h.n; i++) {
-          const p = bjPoint(seat, BJ.cardR + (own ? 0.05 : 0) - i * (own ? 0.004 : 0.012), off + (i - (h.n - 1) / 2) * (own ? 0.066 : 0.03));
+          const p = bjPoint(seat, BJ.cardR + (own ? 0.05 : 0) - i * (own ? 0.004 : 0.012), off + (i - (h.n - 1) / 2) * (own ? 0.074 : 0.03));
           // The player's own cards stand up a little towards them. Everyone else's lie face down.
           const q = new THREE.Quaternion().setFromEuler(EU.set(0, a, 0)); if (own) q.multiply(Q.setFromAxisAngle(tmp.set(1, 0, 0), 0.42)); else q.multiply(Q.setFromAxisAngle(tmp.set(0, 0, 1), Math.PI));
           if (h.dbl && i === h.n - 1 && i === 2) q.multiply(Q2.setFromAxisAngle(up, Math.PI / 2));
           want.set(`${seat}.${hi}.${i}`, { code: own && h.cards ? h.cards[i] : -1, p: new THREE.Vector3(p.x, y + 0.0022 * i + (own ? 0.036 : 0), p.z), q, order: i * (live + 1) + order, at: new THREE.Vector3(p.x, y, p.z) });
         }
         // chips: the player's own in the circle, other people's beside it
-        const o = s.hands.length > 1 ? off * 1.1 : 0, c = bjPoint(seat, BJ.betR, o), oh = old?.s.spots[seat]?.hands[hi], same = old && old.s.round === S.round, show = S.phase === 'show', lost = show && (h.res === 'lose' || h.res === 'bust');
-        const pt = add(c.x, c.z, lost ? 0 : h.bet); if (same && h.bet > (oh?.bet ?? 0)) { this.lay(s.p, pt, h.bet - (oh?.bet ?? 0)); }
+        const o = s.hands.length > 1 ? off * 1.1 : 0, c = bjPoint(seat, BJ.betR, o), oh = old?.s.spots[seat]?.hands[hi], same = old && old.s.round === S.round, show = S.phase === 'show';
+        const pt = add(c.x, c.z, show ? 0 : h.bet); if (same && h.bet > (oh?.bet ?? 0)) { this.lay(s.p, pt, h.bet - (oh?.bet ?? 0)); }
         const bank = this.world(0, TOP_Y + 0.05, -0.7), ended = show && old?.s.phase !== 'show', mult = { win: 2, blackjack: 2.5, push: 1 }[h.res as 'win'] ?? 0;
-        if (ended && lost) this.ctx.chips.fly(pt, bank, h.bet, 0.6, 0.3); if (ended && mult > 1) this.ctx.chips.fly(bank, pt, h.bet * (mult - 1), 0.6, 0.5);
-        tag(`b${seat}.${hi}`, money(h.bet), c.x, y + 0.1 + Math.min(0.12, h.bet / 9000), c.z);
+        if (show) this.settleBet(st, pt, bank, s.p, h.bet, Math.floor(h.bet * mult), ended, mult ? 1.1 : 0.6);
+        { const w = Math.floor(h.bet * mult) - h.bet; tag(`b${seat}.${hi}`, !show ? money(h.bet) : w > 0 ? '+' + money(w) : w < 0 ? '-' + money(-w) : money(h.bet), c.x, y + 0.1 + Math.min(0.12, h.bet / 9000), c.z, show ? { h: 0.09, color: w > 0 ? '#7dffb0' : w < 0 ? '#ff9a9a' : '#fff' } : {}); }
         (h.backs as [number, number][]).forEach(([bp, amt], i) => {
-          const side = i % 2 ? -1 : 1, far = Math.floor(i / 2), b = bjPoint(seat, BJ.betR + (far ? 0.02 * far : 0), side * (0.165 + far * 0.075) + o), w = oh?.backs.find((x: any) => x[0] === bp)?.[1] ?? 0, q = add(b.x, b.z, lost ? 0 : amt);
+          const side = i % 2 ? -1 : 1, far = Math.floor(i / 2), b = bjPoint(seat, BJ.betR + (far ? 0.02 * far : 0), side * (0.165 + far * 0.075) + o), w = oh?.backs.find((x: any) => x[0] === bp)?.[1] ?? 0, q = add(b.x, b.z, show ? 0 : amt);
           if (same && amt > w) { this.lay(bp, q, amt - w); }
-          if (ended && lost) this.ctx.chips.fly(q, bank, amt, 0.6, 0.35); if (ended && mult > 1) this.ctx.chips.fly(bank, q, amt * (mult - 1), 0.6, 0.6);
+          if (show) this.settleBet(st, q, bank, bp, amt, Math.floor(amt * mult), ended, mult ? 1.2 : 0.7);
           tag(`k${seat}.${i}`, `${this.ctx.name(bp)} ${money(amt)}`, b.x, y + 0.085, b.z, { h: 0.055, color: '#ffe7a8' });
         });
         if (show && h.res) { const r = bjPoint(seat, BJ.cardR, off); tag(`r${seat}.${hi}`, tr({ win: 'ניצחון', blackjack: "בלאק ג'ק!", push: 'תיקו', lose: 'הפסד', bust: 'נשרף' }[h.res as 'win']), r.x, y + 0.2, r.z, { h: 0.095, color: mult > 1 ? '#0c2a17' : '#fff', bg: mult > 1 ? '#7dffb0' : mult === 1 ? '#5a6a80' : '#a02236' }); }
       });
     });
     S.dealer.forEach((c: number, i: number) => {
-      const n = S.dealer.length, x = (i - (n - 1) / 2) * 0.108, q = new THREE.Quaternion(); if (c < 0) q.setFromAxisAngle(tmp.set(0, 0, 1), Math.PI);
+      const n = S.dealer.length, x = (i - (n - 1) / 2) * 0.142, q = new THREE.Quaternion(); if (c < 0) q.setFromAxisAngle(tmp.set(0, 0, 1), Math.PI);
       want.set('d.' + i, { code: c, p: new THREE.Vector3(x, y + i * 0.0012, -0.42), q, order: (i < 2 ? i : 0) * (live + 1) + live, at: new THREE.Vector3(x, y, -0.42) });
     });
     const shoe = new THREE.Vector3(-0.80, TOP_Y + 0.06, -0.45), sq = new THREE.Quaternion().setFromEuler(EU.set(0, -0.5, Math.PI)); let last = 0;
     for (const [key, w] of want) {
       let c = this.cards.get(key);
       if (!c) {
-        c = new Card(w.code, this.root); this.cards.set(key, c); if (key[0] !== 'd' && w.code >= 0) c.mesh.scale.setScalar(1.28);
+        c = new Card(w.code, this.root); this.cards.set(key, c); c.mesh.scale.setScalar(key[0] === 'd' ? 1.34 : w.code >= 0 ? 1.42 : 1);
         if (old && old.s.round === S.round) { const wait = deal ? w.order * 0.26 : 0.05; c.place(shoe, sq); c.mesh.visible = false; c.moveTo(w.p, w.q, 0.42, wait); last = Math.max(last, wait + 0.45); setTimeout(() => sound.card(this.near()), wait * 1000); if (now + wait * 1000 > this.nextReach) { this.nextReach = now + wait * 1000 + 520; const t = this.world(w.at.x, TOP_Y, w.at.z); setTimeout(() => this.dealer.reach(t.lerp(this.world(0, TOP_Y, -0.5), 0.35), 0.5), wait * 1000); } }
         else c.place(w.p, w.q);
       } else { if (c.code !== w.code) { c.setCode(w.code); sound.card(this.near()); } if (!c.waiting) c.moveTo(w.p, w.q, 0.4, 0, 0.12); }
@@ -339,7 +352,7 @@ export class TableView {
     if (S.turn) { const s = SEATS.blackjack[S.turn.seat]!; this.dealer.headYaw = Math.atan2(s.x, s.z + 1.12); } else this.dealer.headYaw = 0;
   }
 
-  private applyPoker(m: TableMsg, old: TableMsg | null, add: (x: number, z: number, a: number) => THREE.Vector3, tag: (...a: any[]) => void) {
+  private applyPoker(m: TableMsg, old: TableMsg | null, add: (x: number, z: number, a: number) => THREE.Vector3, tag: (...a: any[]) => void, st: Stack[]) {
     const S = m.s, now = performance.now(), y = TOP_Y + 0.003, me = this.ctx.me(), mySeat = m.seats.indexOf(me), A = mySeat >= 0 ? pkPoint(mySeat, 0).a : 0, cos = Math.cos(A), sin = Math.sin(A);
     /** The middle of the table is laid out for whoever is looking, so the shared cards are never upside down. */
     const mid = (x: number, z: number) => pokerMid(mySeat, x, z);
@@ -363,7 +376,7 @@ export class TableView {
       if (over && s.won) tag('w' + seat, `${S.seats[seat].rank !== undefined ? tr(HAND_NAMES[s.rank]!) + '  ' : ''}+${money(s.won)}`, h.x, y + 0.2, h.z, { h: 0.095, color: '#0c2a17', bg: '#7dffb0' });
       else if (over && s.rank !== undefined) tag('w' + seat, tr(HAND_NAMES[s.rank]!), h.x, y + 0.19, h.z, { h: 0.075 });
       else if (lx && !own) tag('w' + seat, tr(lx), h.x, y + 0.1, h.z, { h: 0.065, color: s.fold ? '#c9b9a3' : '#fff', bg: s.last === 'allin' ? '#a02236' : undefined });
-      if (ended && s.won) { this.ctx.chips.fly(potW, purse(seat, s.p), s.won, 0.8, 0.7); if (seat < 6) this.ctx.person(s.p)?.cheer(); }
+      if (ended && s.won) { this.ctx.chips.fly(potW, purse(seat, s.p), s.won, 1.2, 1.2, 0.1); st.push({ x: potW.x, y: potW.y, z: potW.z, amount: s.won, off: this.settled + 1200 }); if (seat < 6) this.ctx.person(s.p)?.cheer(); }
     });
     const left = S.pot - bets; if (left > 0 && !over) { add(pot.x, pot.z, left); } if (S.pot && !over) { const q = mid(0, -0.23); tag('pot', tr('קופה {0}', money(S.pot)), q.x, y + 0.13, q.z, { h: 0.07, bg: 'rgba(20,12,14,.85)', border: '#d8b25c' }); }
     if (ended) { const w = S.wins.find((x: any) => x[0] === me); if (w) w[2] > w[1] ? sound.win() : w[2] < w[1] ? sound.lose() : sound.chip(true); }
@@ -386,9 +399,9 @@ export class TableView {
     const me = this.ctx.me();
     (m.s.m as any[]).forEach((x, i) => {
       if (!x || m.seats[i] !== x.p) return; const o = old?.s.m[i], own = x.p === me, X = slotX(i);
-      if (old && x.back === null && o?.n !== x.n) { this.ctx.person(x.p)?.reach(this.world(X + 0.44, 1.5, -0.38), 0.8); if (own) { sound.lever(); sound.spin(true); } }
+      if (old && x.back === null && o?.n !== x.n) { this.ctx.person(x.p)?.reach(this.world(X + 0.44, 1.5, -0.38), 0.8); if (own) { sound.lever(); sound.spin(true); } this.ctx.chips.fly(this.purse(x.p), this.world(X + 0.2, 0.99, -0.14), x.bet, 0.7, 0, 0.12); }
       if (x.back === null) return; const d = x.back - x.bet;
-      if (o && o.n === x.n && o.back === null) { if (own) x.back >= x.bet * 35 ? sound.jackpot() : d > 0 ? sound.win() : d < 0 ? sound.lose() : sound.chip(true); if (d > 0) { this.ctx.person(x.p)?.cheer(); this.ctx.chips.fly(this.world(X, 1.0, -0.12), this.world(X, TOP_Y + 0.02, 0.05), x.back, 0.5); } }
+      if (o && o.n === x.n && o.back === null) { if (own) x.back >= x.bet * 35 ? sound.jackpot() : d > 0 ? sound.win() : d < 0 ? sound.lose() : sound.chip(true); if (d > 0) { this.ctx.person(x.p)?.cheer(); this.ctx.chips.fly(this.world(X, 1.0, -0.12), this.world(X, TOP_Y + 0.02, 0.05), x.back, 0.6); this.ctx.chips.fly(this.world(X, TOP_Y + 0.02, 0.05), this.purse(x.p), x.back, 0.8, 1.1, 0.1); } }
       if (x.back) tag('s' + i, d > 0 ? `+${money(x.back)}` : money(x.back), X, 1.635, -0.1, { h: 0.1, color: d > 0 ? '#0c2a17' : '#fff', bg: d > 0 ? '#7dffb0' : '#5a6a80' });
     });
   }
@@ -396,13 +409,22 @@ export class TableView {
   update(now: number, dt: number, cam: THREE.Vector3, close = false) {
     const d = Math.hypot(cam.x - this.pose.x, cam.z - this.pose.z), near = d < 15; this.root.visible = d < 40; if (!this.root.visible) return;
     for (const c of this.cards.values()) c.update(dt); for (const c of this.gone) c.update(dt); if (this.gone.length) this.gone = this.gone.filter((c) => !c.dead || c.mesh.parent);
-    for (const l of this.lampParts) l.visible = !close;
+    for (const l of this.lampParts) l.visible = !close && !(d < 4.2 && cam.y > 2.55);
     if (near) this.dealer.update(dt); this.dealer.setLod(d > 7.5);
     this.dealer.root.visible = d < 45;
     if (this.sign) { this.sign.visible = !close && d < 24 && !this.msg?.seats.includes(this.ctx.me()); /* at the player's own table the top of the screen says it */ const z = this.sign.material.map!.image as HTMLCanvasElement, h = 0.34 * Math.min(1, Math.max(0.4, d / 5)); this.sign.scale.set((h * z.width) / z.height, h, 1); } // near by it stays as big on the screen as from a little further
-    for (const t of this.tags.values()) t.s.visible = d < 5 || close;
+    for (const t of this.tags.values()) { t.s.visible = d < 5 || close; const k = close || d < 1.2 ? 1 : 1.55; if (t.big !== k) { t.s.scale.multiplyScalar(k / t.big); t.big = k; } }
     for (const r of this.rings) { const on = r.userData['on'] as number; (r.material as THREE.MeshBasicMaterial).opacity = on === 2 ? 0.75 + Math.sin(now / 140) * 0.25 : on ? 0.4 + Math.sin(now / 300) * 0.2 : 0; }
-    this.extra?.update(now, dt, near);
+    this.extra?.update(now, dt, near); if (this.info.game === 'roulette') this.light(now);
+  }
+  /** The number that came up blinks on the layout, once the ball has been seen in its pocket. */
+  private light(now: number) {
+    const s = this.shown, r = this.msg?.s.result as number | null, on = this.msg?.s.phase === 'show' && r !== null && s > 2.8; if (!on) { if (this.flash) this.flash.visible = false; return; }
+    if (!this.flash) {
+      const w = RL.cell * 0.98, h = RL.cellH * 0.98, sh = new THREE.Shape([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].map(([x, y]) => new THREE.Vector2(x, y))), f = 0.02; sh.holes.push(new THREE.Path([[-w / 2 + f, -h / 2 + f], [-w / 2 + f, h / 2 - f], [w / 2 - f, h / 2 - f], [w / 2 - f, -h / 2 + f]].map(([x, y]) => new THREE.Vector2(x, y))));
+      const M1 = () => new THREE.MeshBasicMaterial({ color: '#ffe36a', transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }); this.flash = new THREE.Mesh(new THREE.PlaneGeometry(w, h).rotateX(-Math.PI / 2), M1()); const fr = new THREE.Mesh(new THREE.ShapeGeometry(sh).rotateX(-Math.PI / 2), M1()), gl = new THREE.Mesh(new THREE.PlaneGeometry(w * 3.4, h * 3.4).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: common().glow, color: '#ffc93c', transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending })); fr.position.y = 0.0015; this.flash.add(fr, gl); this.flash.renderOrder = 2; fr.renderOrder = gl.renderOrder = 3; this.root.add(this.flash);
+    }
+    const [x, z] = this.betPoint('n' + r), k = 0.5 + 0.5 * Math.cos((s - 2.8) * Math.PI * 2 * 1.35), m = (i: THREE.Object3D) => (i as THREE.Mesh).material as THREE.MeshBasicMaterial; void now; this.flash.visible = true; this.flash.position.set(x, TOP_Y + 0.0045, z); this.flash.scale.set(1, 1, r === 0 ? 3 : 1); m(this.flash).opacity = 0.04 + 0.3 * k; m(this.flash.children[0]!).opacity = 0.55 + 0.45 * k; m(this.flash.children[1]!).opacity = 0.5 * k;
   }
   meId() { return this.ctx.me(); }
   /** Milliseconds left in the phase that the last message told about. */

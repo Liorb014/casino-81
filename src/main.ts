@@ -11,6 +11,9 @@ import { en, t as tr } from './i18n.ts';
 import { save, settings, type Settings } from './settings.ts';
 import { SocialUi } from './social.ts';
 import { I, closeSheet, el, esc, say, sheet, toast, ui } from './ui.ts';
+import { blackjackHands, cameUp, pokerHands } from './hands.ts';
+import { SLICES } from '../shared/wheel.ts';
+import { whyLost } from './why.ts';
 import { HAND_NAMES, category, score } from '../shared/poker.ts';
 import { SLOT_MAX, SLOT_PAYS } from '../shared/slots.ts';
 import { loadPeople } from './three/people.ts';
@@ -94,7 +97,7 @@ function demo() {
   [[4, 3, 1], [4.8, 3.6, -2.2], [-4.2, -3, 0.6], [-3.6, -3.9, -0.8], [5.5, -4.6, 2], [-6, 4, 1.4]].forEach(([x, z, ry], i) => p(i, { x, z, ry })); [[-1, 1], [-1, 3], [-2, 2], [-5, 1], [-5, 3], [-7, 3], [-9, 2], [-10, 4]].forEach(([t, seat], i) => p(20 + i, { table: t, seat }));
 }
 function enter() {
-  login?.remove(); login = null; signedIn = true; seenMe = false; W.crowd.clear(); W.view.drift = false; W.view.mode = 'eyes'; W.view.yaw = Math.PI; W.view.pitch = -0.02; W.view.intro = 0; W.view.blend(); besideKey = ''; joinBtn.hidden = true; ui.replaceChildren(joinBtn, stick, updown, bottom, lineBtn, seats, top, modes, social.pill, toast); net.start();
+  login?.remove(); login = null; signedIn = true; seenMe = false; W.crowd.clear(); W.view.drift = false; W.view.mode = 'eyes'; W.view.yaw = Math.PI; W.view.pitch = -0.02; W.view.intro = 0; W.view.blend(); besideKey = ''; joinBtn.hidden = true; ui.replaceChildren(joinBtn, stick, updown, bottom, lineBtn, seats, top, modes, social.pill, toast, lostBox); net.start();
 }
 
 // ---- messages from the server
@@ -136,13 +139,20 @@ function remember(m: any) {
   if (g === 'blackjack') m.s.spots.forEach((s: any, seat: number) => { if (s?.p === W.me) L.push({ t: 'bet', seat: seat === me()?.pub.seat ? 'own' : seat, own: true, amt: s.hands[0].bet }); }); else if (g === 'crash') for (const [p, a] of m.s.bets) { if (p === W.me) L.push({ t: 'bet', amt: a }); } else for (const [p, spot, a] of m.s.bets) if (p === W.me) L.push({ t: 'bet', spot, amt: a });
   if (L.length) lastBets[g] = L;
 }
+/** Says that the round was lost, and how much. The reason comes only when the player asks for it. */
+const lostBox = el<HTMLDivElement>('<div id="lost" class="glass" role="status" hidden></div>'); let lostT = 0;
+function lost(t: TableView, m: any, n: number, ms: number, g: string = t.info.game) {
+  const seat = Math.max(0, me()?.pub.seat ?? 0); toast.classList.remove('on'); lostBox.innerHTML = `<b>${tr('הפסדת {0}', money(n))}</b><button class="btn">${tr('למה?')}</button>`; lostBox.classList.toggle('mid', W.view.mode !== 'close' && g !== 'slots'); lostBox.hidden = false; clearTimeout(lostT); lostT = window.setTimeout(() => (lostBox.hidden = true), ms);
+  lostBox.querySelector('button')!.onclick = () => { sound.tap(); lostBox.hidden = true; sheet(tr('למה הפסדת {0}', money(n)), `<div class="why">${whyLost(m, g, W.me, seat, (p) => esc(W.crowd.all.get(p)?.pub.name ?? tr('שחקן')), money)}</div>`, () => {}, () => {}, { cls: 'whys' }); };
+}
 function after(m: any) {
   const s = m.s, t = mine()!, k = t.info.id + ':' + s.round;
-  if (t.info.game === 'slots') { const x = s.m[me()?.pub.seat ?? 0]; if (x?.p === W.me && x.back !== null && lastTurn !== 's' + x.n) { const live = lastTurn === 'g' + x.n; lastTurn = 's' + x.n; if (live && x.back > x.bet) say(tr('זכית ב-{0}!', money(x.back)), 'win', 2600); } else if (x?.p === W.me && x.back === null) lastTurn = 'g' + x.n; return draw(); }
+  if (t.info.game === 'slots') { const x = s.m[me()?.pub.seat ?? 0]; if (x?.p === W.me && x.back !== null && lastTurn !== 's' + x.n) { const live = lastTurn === 'g' + x.n; lastTurn = 's' + x.n; if (live && x.back > x.bet) say(tr('זכית ב-{0}!', money(x.back)), 'win', 2600); else if (live && x.back < x.bet) lost(t, m, x.bet - x.back, 5000); } else if (x?.p === W.me) lostBox.hidden = true; else if (x?.p === W.me && x.back === null) lastTurn = 'g' + x.n; if (x?.back === null) lostBox.hidden = true; return draw(); }
   if (t.info.game === 'poker' && s.turn >= 0 && s.seats[s.turn]?.p === W.me) { const q = 't' + k + s.phase + s.cur + s.pot; if (lastTurn !== q) { lastTurn = q; W.view.cine = false; W.view.self = 0; sound.turn(); if (settings.vibrate) navigator.vibrate?.(60); } }
   if (s.phase === 'show' && lastTurn !== 'w' + k) {
     lastTurn = 'w' + k; let stake = 0, back = 0; if (t.info.game === 'crash') { const b = s.bets.find((x: any) => x[0] === W.me); if (b && !b[2]) { stake = b[1]; } else stake = back = 0; } else { const w = s.wins.find((x: any) => x[0] === W.me); if (w) { stake = w[1]; back = w[2]; } }
-    if (stake && !(t.info.game === 'poker' && W.view.mode === 'close')) { const d = back - stake; setTimeout(() => say(d > 0 ? tr('זכית ב-{0}', money(d)) : d < 0 ? tr('הפסדת {0}', money(-d)) : tr('תיקו, ההימור חזר'), d > 0 ? 'win' : d < 0 ? 'lose' : '', 2600), t.info.game === 'blackjack' || t.info.game === 'poker' ? 500 : 0); }
+    if (stake && back < stake) { const g = t.info.game; setTimeout(() => { if (mine() === t) lost(t, m, stake - back, 9500); }, g === 'blackjack' ? 900 : g === 'poker' ? 1100 : g === 'crash' ? 500 : g === 'roulette' ? 6100 : 1000); }
+    else if (stake && !(t.info.game === 'poker' && W.view.mode === 'close')) { const d = back - stake; setTimeout(() => say(d > 0 ? tr('זכית ב-{0}', money(d)) : tr('תיקו, ההימור חזר'), d > 0 ? 'win' : '', 3200), t.info.game === 'blackjack' || t.info.game === 'poker' ? 500 : t.info.game === 'roulette' ? 5900 : 0); }
   }
   if (t.info.game === 'crash') { const b = s.bets.find((x: any) => x[0] === W.me); if (b?.[2] && lastTurn !== 'c' + k) { lastTurn = 'c' + k; say(tr('יצאת ב-{0}, זכית ב-{1}', b[2].toFixed(2) + 'x', money(b[3] - b[1])), 'win'); } }
   if (t.info.game === 'blackjack' && s.turn && s.spots[s.turn.seat]?.p === W.me && lastTurn !== 't' + k + s.turn.seat + s.turn.hand) { lastTurn = 't' + k + s.turn.seat + s.turn.hand; W.view.cine = false; W.view.self = 0; sound.turn(); if (settings.vibrate) navigator.vibrate?.(60); }
@@ -165,7 +175,7 @@ function paint() {
   const low = chips + inPlay < refill.below ? `<button class="btn green" data-a="refill">${tr("לקבל {0} צ'יפים חינם", money(refill.to))}</button>` : '';
   if (!t || !b) h = `<div class="line">${tr(v === 'float' ? 'העיניים מרחפות והדמות נשארת במקום' : "גררו כדי להסתכל, והזיזו את הג'ויסטיק כדי ללכת")}</div><div class="row fill">${low}<button class="btn go" data-a="games">${tr('לבחור משחק')}</button></div>`;
   else {
-    const S = t.msg?.s, g = t.info.game, seat = b.pub.seat, can = S?.phase === 'bet', bar: string[] = [], L = lastBets[g]?.reduce((a, x) => a + x.amt, 0) ?? 0; let line = '', row = '';
+    const S = t.msg?.s, g = t.info.game, seat = b.pub.seat, can = S?.phase === 'bet', bar: string[] = [], L = lastBets[g]?.reduce((a, x) => a + x.amt, 0) ?? 0; const big = !S || v === 'close' ? '' : g === 'blackjack' ? blackjackHands(S, W.me) : g === 'poker' ? pokerHands(S, W.me, (p) => esc(W.crowd.all.get(p)?.pub.name ?? tr('שחקן'))) : ''; let line = '', row = '';
     const again = (has: boolean) => (!has && L && L <= chips ? `<button class="btn" data-a="again">${tr('שוב {0}', money(L))}</button>` : ''), ready = S?.ready?.includes(W.me), names = (p: number) => esc(W.crowd.all.get(p)?.pub.name ?? tr('שחקן'));
     if (!S) line = tr('רגע, השולחן נטען…');
     else if (b.pub.bot) line = tr('הבוט מסיים את הסיבוב במקומך');
@@ -176,7 +186,7 @@ function paint() {
         row = (seat >= 0 ? `<button class="btn ${own ? '' : 'go'}" data-a="own">${own ? '+ ' + money(chip) : tr('להמר {0}', money(chip))}</button>` : '') + again(!!staked) + (staked ? `<button class="btn" data-a="clear">${tr('ניקוי')}</button>` : '') + (own ? `<button class="btn go" data-a="ready" ${ready ? 'disabled' : ''}>${tr('לחלק קלפים')}</button>` : '');
       } else {
         const cur = own?.hands[myTurn ? S.turn.hand : 0], hands = own ? (myTurn ? own.hands : all.flatMap((s) => s.hands)).map((x: any) => `${x.total}${x.soft && x.total < 21 ? tr(' רך') : ''}`).join(' / ') : '';
-        line = S.phase === 'deal' ? tr('מחלקים קלפים') : (own ? `<span class="hand">${tr(myTurn || all.length < 2 ? 'היד שלך: {0}' : 'הידיים שלך: {0}', `<b dir="ltr">${hands}</b>`)}</span>` : '') + (S.dealer.length ? `<span>${tr('הדילר: {0}', `<b>${S.dealerTotal}</b>`)}</span>` : '') + (S.phase === 'play' && !myTurn && turn ? `<span>${tr('התור של {0}', names(turn.p))}</span>` : S.phase === 'dealer' ? `<span>${tr('הדילר משחק')}</span>` : '');
+        line = S.phase === 'deal' ? tr('מחלקים קלפים') : (own && !big ? `<span class="hand">${tr(myTurn || all.length < 2 ? 'היד שלך: {0}' : 'הידיים שלך: {0}', `<b dir="ltr">${hands}</b>`)}</span>` : '') + (S.dealer.length && !big ? `<span>${tr('הדילר: {0}', `<b>${S.dealerTotal}</b>`)}</span>` : '') + (big && myTurn ? `<span>${tr('התור שלך')}</span>` : '') + (S.phase === 'play' && !myTurn && turn ? `<span>${tr('התור של {0}', names(turn.p))}</span>` : S.phase === 'dealer' ? `<span>${tr('הדילר משחק')}</span>` : '');
         if (myTurn && S.can && cur) row = `<button class="btn green" data-a="hit">${tr('קלף')}</button><button class="btn red" data-a="stand">${tr('לעצור')}</button><button class="btn" data-a="double" ${S.can.double && chips >= cur.bet ? '' : 'disabled'}>${tr('הכפלה')}</button>${S.can.split ? `<button class="btn" data-a="split" ${chips >= own.hands[S.turn.hand].bet ? '' : 'disabled'}>${tr('פיצול')}</button>` : ''}`;
       }
     } else if (g === 'poker') {
@@ -191,7 +201,7 @@ function paint() {
       else if (out && !(my && !my.fold && !wait)) { line = tr('יושבים בצד'); row = `<button class="btn go" data-a="ready">${tr('לחזור למשחק')}</button>`; }
       else if (wait) { line = tr(others ? 'היד הבאה מתחילה עוד רגע' : 'ממתינים לעוד שחקן'); row = (others ? leave : `<button class="btn go" data-solo="poker">${tr('לשחק מול הדילר')}</button>`); }
       else if (S.phase !== 'show' && S.turn >= 0) line = `<span>${S.turn === 6 ? tr('הדילר משחק') : tr('התור של {0}', names(S.seats[S.turn].p))}</span>`;
-      if (my?.cards?.length && !my.fold && !wait) { const all = [...my.cards, ...S.board], n = all.length >= 5 ? tr(HAND_NAMES[category(score(all))]!) : rankOf(my.cards[0]) === rankOf(my.cards[1]) ? tr('זוג') : ''; if (n) line = `<span class="hand">${n}</span>` + line; }
+      if (my?.cards?.length && !my.fold && !wait) { const all = [...my.cards, ...S.board], n = all.length >= 5 ? tr(HAND_NAMES[category(score(all))]!) : rankOf(my.cards[0]) === rankOf(my.cards[1]) ? tr('זוג') : ''; if (n && !big) line = `<span class="hand">${n}</span>` + line; }
       if (!wait && S.phase !== 'show') line += `<span>${tr('הקופה: {0}', `<b>${money(S.pot)}</b>`)}</span>`;
     } else if (g === 'slots') {
       const x = S.m[seat], own = x?.p === W.me ? x : null, spin = own?.back === null, bet = Math.min(chip, SLOT_MAX); bar.push(chipRow(!spin, SLOT_MAX));
@@ -204,9 +214,10 @@ function paint() {
     } else {
       const my = S.bets.filter((q: any) => q[0] === W.me).reduce((a: number, q: any) => a + q[2], 0), res = S.result;
       if (can) { line = my ? (ready ? tr('ממתינים לשאר השחקנים') : tr('ההימורים שלך: {0}', `<b>${money(my)}</b>`)) : tr(g === 'roulette' ? "בחרו צ'יפ ולחצו על המקום בשולחן" : "בחרו צ'יפ ולחצו על סמל בשולחן"); bar.push(chipRow(true)); row = again(!!my) + (my ? `<button class="btn" data-a="clear">${tr('ניקוי')}</button><button class="btn go" data-a="ready" ${ready ? 'disabled' : ''}>${tr('לסובב')}</button>` : ''); }
-      else line = S.phase === 'spin' ? tr('אין יותר הימורים') : g === 'roulette' ? tr('יצא {0}', `<b>${res}</b>`) : tr('הגלגל נעצר');
+      else line = S.phase === 'spin' ? tr('אין יותר הימורים') : g === 'roulette' ? `<span class="hand">${tr('יצא {0}', cameUp(g, res as number))}</span>` : `<span class="hand">${tr('יצא {0}', cameUp(g, SLICES[res as number]!))}</span>`;
     }
-    h = `<div class="line">${S && g !== 'slots' && S.phase !== 'deal' && S.phase !== 'fly' && !(g === 'poker' && ((S.phase === 'wait' && t.info.solo) || (S.phase !== 'wait' && S.turn < 0) || S.turn === 6)) ? time(t) : ''}${line}</div>${bar.join('')}${row || low ? `<div class="row fill">${can || g === 'slots' || (g === 'poker' && S?.phase === 'wait') ? low : ''}${row}</div>` : ''}`;
+    if (S?.phase === 'show' && t.info.solo && g !== 'slots') row += `<button class="btn go" data-a="next">${tr('לסיבוב הבא')}</button>`;
+    h = `${big}<div class="line">${S && g !== 'slots' && S.phase !== 'deal' && S.phase !== 'fly' && !(g === 'poker' && ((S.phase === 'wait' && t.info.solo) || (S.phase !== 'wait' && S.turn < 0) || S.turn === 6)) ? time(t) : ''}${line}</div>${bar.join('')}${row || low ? `<div class="row fill">${can || g === 'slots' || (g === 'poker' && S?.phase === 'wait') ? low : ''}${row}</div>` : ''}`;
   }
   // The number field keeps its text and the keyboard while everything around it changes.
   if (h !== html && !(document.activeElement?.id === 'auto' && h.includes('id="auto"')) && !sliding) { html = h; panel.innerHTML = h; panel.querySelector('.chip.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }
@@ -398,7 +409,7 @@ function keysNow() { const k = (...c: string[]) => (c.some((x) => keys.has(x)) ?
 // ---- the loop
 let last = 0, sentAt = 0, focusAt = 0, sent = [0, 0, 0], lookSent = 0;
 function loop(now: number) {
-  requestAnimationFrame(loop); const dt = Math.min(0.1, (now - last) / 1000 || 0.016); last = now; W.update(dt, now); muffle(W.view.cam.position.z > PLAZA_Z ? 0.12 + W.lobby.open * 0.88 : 1);
+  requestAnimationFrame(loop); const dt = Math.min(0.1, (now - last) / 1000 || 0.016); last = now; for (const [id, b] of W.crowd.all) b.p.talk = social.voice.group ? social.voice.mouth(id, id === W.me) : 0; W.update(dt, now); muffle(W.view.cam.position.z > PLAZA_Z ? 0.12 + W.lobby.open * 0.88 : 1);
   if (!signedIn) return; if (drag?.on) dragTo(dragAt[0]!, dragAt[1]!); const t = mine(), b = me(), c = W.view.cam.position;
   if (now - focusAt > 400) { focusAt = now; lookAround(); if (now - placeAt > 3000) { placeAt = now; keepPlace(); } net.send({ t: 'focus', x: +c.x.toFixed(1), z: +c.z.toFixed(1) }); if (t && W.view.mode === 'eyes' && !W.view.third && Math.abs(W.view.yaw - lookSent) > 0.12) { lookSent = W.view.yaw; net.send({ t: 'look', ry: +lookSent.toFixed(2) }); } }
   if (t) {
@@ -414,7 +425,7 @@ addEventListener('resize', () => { if (!W) return; W.resize(); W.update(0.001, p
   try {
     await Promise.all([loadPeople(), document.fonts.load(`700 40px ${FONT}`, 'אב'), document.fonts.load(`700 40px ${FONT}`, 'AB'), document.fonts.load(`800 40px ${FONT}`, 'אב12')]);
     W = new World(gl); W.lobby.onDoor = () => { if (W.view.cam.position.distanceTo(new THREE.Vector3(0, 1.6, PLAZA_Z)) < 9) sound.door(); }; W.view.onIntro = (k) => { if (k === 'greet') { W.lobby.greet(); say(tr('ערב טוב, {0}. ברוכים הבאים!', me()?.pub.name ?? ''), 'win', 3200); } }; W.onWalk = (x, z, ry) => { const n = performance.now(); if (n - sentAt < 110) return; if (Math.hypot(x - sent[0]!, z - sent[1]!) < 0.02 && Math.abs(ry - sent[2]!) < 0.05) return; sentAt = n; sent = [x, z, ry]; net.send({ t: 'move', x: +x.toFixed(2), z: +z.toFixed(2), ry: +ry.toFixed(2) }); };
-    (window as any).casino = { W, net, tap, setMode, ray }; const who = await api('me').catch(() => ({ user: null }));
+    (window as any).casino = { W, net, tap, setMode, ray, lost }; const who = await api('me').catch(() => ({ user: null }));
     if (who.user) { demo(); enter(); } else showLogin(); requestAnimationFrame(loop); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); setTimeout(() => { load.style.opacity = '0'; setTimeout(() => load.remove(), 500); }, 150);
   } catch (e) { console.error(e); load.textContent = tr('המכשיר הזה לא מצליח להציג תלת ממד. נסו לעדכן את הדפדפן.'); }
 })();
