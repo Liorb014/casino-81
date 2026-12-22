@@ -14,8 +14,8 @@ export type Rng = (n: number) => number; // whole number in 0..n-1
 export class Refuse extends Error {}
 export const MIN_BET = 5;
 export const MAX_BET = 10_000;
-export function amount(v: unknown): number {
-  if (!Number.isInteger(v) || (v as number) < MIN_BET || (v as number) > MAX_BET || (v as number) % 5) throw new Refuse('bad_amount');
+export function amount(v: unknown, max = MAX_BET): number {
+  if (!Number.isInteger(v) || (v as number) < MIN_BET || (v as number) > max || (v as number) % 5) throw new Refuse('bad_amount');
   return v as number;
 }
 

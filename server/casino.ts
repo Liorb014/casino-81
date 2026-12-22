@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto';
-import { GAMES, SEATS, STANDS, WINGS, fromWing, inWing, tablePose, toWorld, walkable, type Game, type Pose } from '../shared/layout.ts';
+import { GAMES, SEATS, entrance, STANDS, WINGS, fromWing, inWing, tablePose, toWorld, walkable, type Game, type Pose } from '../shared/layout.ts';
 import { cleanLook, type Look } from '../shared/look.ts';
+import { BEER_MS, EMOJI, EMOTES, SHOT_MS, SIPS, SMOKE_MS } from '../shared/emotes.ts';
 import type { Store, User } from './store.ts';
 import { Social } from './social.ts';
 import { Refuse, Table, type Bank, type Rng } from './tables/base.ts';
@@ -24,6 +25,10 @@ export interface Player {
   tables: Map<number, string>; // last table state sent to it
   moved: boolean; info: boolean;
   lineAt: number; // when the character last bent over the table for a line
+  bare: boolean; // that one without a straw
+  smoke: number; smokeAt: number; ashAt: number; puffAt: number; // 1 a cigarette, 2 a cigar, and when each thing last happened
+  drink: number; drinkAt: number; sips: number; sipAt: number; // 1 a beer, 2 a shot
+  fx: number[]; // times of the last emojis and gestures
 }
 
 const MAKE = { blackjack: Blackjack, poker: Poker, slots: Slots, roulette: Roulette, wheel: FortuneWheel, crash: Crash };
@@ -44,7 +49,7 @@ export class Casino implements Bank {
   private lastSweep = 0;
   private writes = new Set<Promise<unknown>>();
 
-  social: Social;
+  social: Social; /** Which build of the page this server hands out. A page of another build loads itself again. */ version = '';
   constructor(private store: Store, private rng: Rng = defaultRng, private now: () => number = Date.now) {
     this.social = new Social(store, this);
     for (const g of GAMES) for (let i = 0; i < WINGS[g].minTables; i++) this.open(g, null);
@@ -132,16 +137,15 @@ export class Casino implements Bank {
       if (p.conn) { p.conn.close(4001, 'other_device'); this.social.hangUp(p.id); } // one place at a time: the newest wins
       p.conn = conn; p.goneAt = 0; p.seen.clear(); p.tables.clear();
     } else {
-      const a = Math.PI * (0.5 + (this.rng(1000) / 1000 - 0.5) * 0.9), r = 5.2 + this.rng(1000) / 400;
-      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const { x, z } = entrance(() => this.rng(1000) / 1000); // from the street, through the lobby
       p = {
         id: u.id, name: u.name, look: cleanLook(u.look), chips: u.chips, inPlay: 0, x, z, ry: Math.PI, mode: 'eyes', table: null, seat: -1, stand: -1,
-        conn, goneAt: 0, focus: { x, z }, seen: new Set(), tables: new Map(), moved: true, info: true, lineAt: 0,
+        conn, goneAt: 0, focus: { x, z }, seen: new Set(), tables: new Map(), moved: true, info: true, lineAt: 0, bare: false, smoke: 0, smokeAt: 0, ashAt: 0, puffAt: 0, drink: 0, drinkAt: 0, sips: 0, sipAt: 0, fx: [],
       };
       this.players.set(u.id, p);
     }
     p.info = true;
-    this.send(p, { t: 'hello', me: { ...this.pub(p), chips: p.chips, inPlay: p.inPlay }, online: this.online(), refill: { below: REFILL_BELOW, to: REFILL_TO } });
+    this.send(p, { t: 'hello', v: this.version, me: { ...this.pub(p), chips: p.chips, inPlay: p.inPlay }, online: this.online(), refill: { below: REFILL_BELOW, to: REFILL_TO } });
     this.send(p, this.list());
     this.presence(p);
     this.tablesFor(p, this.now());
@@ -155,10 +159,20 @@ export class Casino implements Bank {
   online() { let n = 0; for (const p of this.players.values()) if (p.conn) n++; return n; }
 
   private pub(p: Player) {
-    return { id: p.id, name: p.name, look: p.look, x: +p.x.toFixed(2), z: +p.z.toFixed(2), ry: +p.ry.toFixed(2), table: p.table?.id ?? 0, seat: p.seat, stand: p.stand, mode: p.mode, away: !p.conn, line: this.lineOf(p) };
+    return { id: p.id, name: p.name, look: p.look, x: +p.x.toFixed(2), z: +p.z.toFixed(2), ry: +p.ry.toFixed(2), table: p.table?.id ?? 0, seat: p.seat, stand: p.stand, mode: p.mode, away: !p.conn, line: this.lineOf(p), bare: p.bare, smoke: this.smokeOf(p), drink: this.drinkOf(p) };
   }
   /** How long ago it started, while it can still be seen. It changes nothing in any game. */
   private lineOf(p: Player) { const e = this.now() - p.lineAt; return e < LINE_MS + RED_MS ? Math.max(1, e) : 0; }
+  /** Which one, and how long ago it was lit, tipped into the ashtray and drawn on (0: not yet). */
+  private smokeOf(p: Player) {
+    const n = this.now(), ago = (t: number) => (t ? Math.max(1, n - t) : 0); if (p.smoke && n - p.smokeAt > SMOKE_MS[p.smoke]!) p.smoke = 0;
+    return p.smoke ? [p.smoke, ago(p.smokeAt), ago(p.ashAt), ago(p.puffAt)] : 0;
+  }
+  /** Which drink, how long ago it was poured, how many sips were taken and how long ago the last one was. */
+  private drinkOf(p: Player) {
+    const n = this.now(); if (p.drink === 2 ? n - p.drinkAt > SHOT_MS : n - p.drinkAt > BEER_MS || (p.sips >= SIPS && n - p.sipAt > 3200)) p.drink = 0;
+    return p.drink ? [p.drink, Math.max(1, n - p.drinkAt), p.sips, Math.max(1, n - p.sipAt)] : 0;
+  }
   private send(p: Player, o: unknown) { p.conn?.send(typeof o === 'string' ? o : JSON.stringify(o)); }
   private sendMe(p: Player) { this.send(p, { t: 'me', chips: p.chips, inPlay: p.inPlay }); }
 
@@ -232,9 +246,28 @@ export class Casino implements Bank {
         case 'getup': p.lineAt = 0; this.getUp(p); return;
         case 'look_as': p.look = cleanLook(m.look); p.info = true; this.write(this.store.setLook(p.id, p.look)); return;
         case 'line':
-          if (this.lineOf(p)) throw new Refuse('not_now');
-          p.lineAt = this.now(); p.info = true;
+          if (this.now() - p.lineAt < LINE_MS) throw new Refuse('not_now'); // as often as they like, one after the other
+          p.lineAt = this.now(); p.bare = m.bare === true; p.info = true;
           return;
+        case 'smoke': { // k: 1 or 2 lights one, 0 puts it out
+          const k = Number(m.k); if (![0, 1, 2].includes(k)) return; if (k && this.smokeOf(p) && this.now() - p.smokeAt < 1500) return; // a new one may replace the old one
+          p.smoke = k; p.smokeAt = this.now(); p.ashAt = p.puffAt = 0; p.info = true; return;
+        }
+        case 'ash': case 'puff': {
+          if (!this.smokeOf(p)) throw new Refuse('not_now'); const n = this.now(); if (n - p.smokeAt < 2500 || n - p.ashAt < 1800 || n - p.puffAt < 2600) return;
+          if (m.t === 'ash') p.ashAt = n; else p.puffAt = n; p.info = true; return;
+        }
+        case 'drink': { // k: 1 a beer, 2 a shot, 0 puts it away
+          const k = Number(m.k), n = this.now(); if (![0, 1, 2].includes(k)) return; if (k && this.drinkOf(p) && n - p.drinkAt < 2600) throw new Refuse('not_now');
+          p.drink = k; p.drinkAt = p.sipAt = n; p.sips = k ? 1 : 0; p.info = true; return;
+        }
+        case 'sip': { const n = this.now(); if (!this.drinkOf(p) || p.drink !== 1) throw new Refuse('not_now'); if (n - p.sipAt < 3000 || p.sips >= SIPS) return; p.sips++; p.sipAt = n; p.info = true; return; }
+        case 'fx': { // an emoji over the head, or a gesture; everyone who can see the character gets it
+          const e = String(m.e), n = this.now(); if (!EMOJI.includes(e) && !Object.hasOwn(EMOTES, e)) return;
+          p.fx = p.fx.filter((t) => n - t < 8000); if (p.fx.length >= 8) throw new Refuse('slow_fx'); p.fx.push(n);
+          const text = JSON.stringify({ t: 'fx', id: p.id, e }); for (const q of this.players.values()) if (q === p || q.seen.has(p.id)) this.send(q, text);
+          return;
+        }
         case 'refill':
           if (p.chips + p.inPlay >= REFILL_BELOW) throw new Refuse('enough');
           this.owe(p.id, REFILL_TO - p.chips);
@@ -302,6 +335,7 @@ export class Casino implements Bank {
       t.tick(now);
       if (t.dirty) { t.dirty = false; changed.add(t); }
     }
+
     if (now - this.lastPush > 1500 && this.owed.size) { this.lastPush = now; void this.push(); }
     if (now - this.lastSweep > 1000) {
       this.lastSweep = now;
@@ -310,6 +344,7 @@ export class Casino implements Bank {
         if (p.table) this.getUp(p);
         if (p.inPlay === 0 && !this.owed.has(p.id) && !this.sending) this.players.delete(p.id); // chips still on a table keep the player until they are paid
       }
+      for (const p of this.players.values()) if ((p.smoke && !this.smokeOf(p)) || (p.drink && !this.drinkOf(p))) p.info = true; // it burned down, or the glass is empty
       this.sweepTables(now);
       for (const id of this.poses.keys()) if (!this.tables.has(id)) this.poses.delete(id);
     }

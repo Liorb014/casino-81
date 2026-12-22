@@ -197,6 +197,18 @@ def hair(style, f):
         return d * HS
     return g
 
+def moustache(P):
+    q = mir(H(P)); q0 = H(P); x = q[:, 0]; u = np.clip(x / .033, 0, 1.3)
+    c = -.0503 - .0135 * u ** 2.2; h = .0066 * np.clip(1 - .72 * u ** 2.5, .05, 1) - .0016 * np.exp(-(x / .0035) ** 2)
+    m = np.maximum(np.maximum(np.abs(q[:, 1] - c) - h, x - .033), .03 - q[:, 2])
+    return on_face(0, q, m * .9, .0058 + .0007 * np.sin(q0[:, 0] * 900 + q[:, 1] * 500 * np.sign(q0[:, 0])))
+def beard(P):
+    q = mir(H(P)); q0 = H(P); x, y, z = q.T
+    top = np.interp(z, [-.02, .01, .035, .06, .080, .092, .11], [.022, .008, -.030, -.050, -.0585, -.0725, -.0735])
+    m = np.maximum(np.maximum(y - top, -.012 - z), -.128 - y); chin = np.clip((-.058 - y) / .05, 0, 1); edge = np.clip((top - y) / .014, 0, 1)
+    th = (.0028 + .0042 * edge + .0085 * chin * edge) + .0009 * np.sin(np.arctan2(q0[:, 0], z + .02) * 95 + y * 60)
+    return on_face(0, q, m * .8, th)
+
 # ---------- body
 def torso(P, f):
     q = mir(P)
@@ -243,6 +255,9 @@ for f in (0, 1):
     add(f'{s}_head', lips(f), [-.05, 1.57, .05], [.05, 1.63, .125], .0009, 420, LIP, lambda P: one(P, 'head'), .3, True)
     add(f'{s}_head', mouthline(f), [-.05, 1.58, .05], [.05, 1.62, .125], .0007, 120, MOUTH, lambda P: one(P, 'head'), .4, True)
     add(f'{s}_head', brows(f), [-.08, 1.66, .03], [.08, 1.73, .125], .0011, 260, BROW, lambda P: one(P, 'head'), .3, True)
+    if not f:
+        add('m_moustache', moustache, [-.045, 1.585, .06], [.045, 1.625, .14], .0010, 700, HAIR, lambda P: one(P, 'head'), .3, True)
+        add('m_beard', beard, [-.105, 1.505, -.03], [.105, 1.705, .14], .0020, 1700, HAIR, headw(J), .25, True)
     hi, lo = list(eyes('_e', J)); PARTS.pop('_e', None); PARTS[f'{s}_head'].append([hi, lo])
     for st in range(1, 7):
         lo_y = {4: 1.38, 6: 1.38, 3: 1.50}.get(st, 1.56)

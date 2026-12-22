@@ -1,11 +1,14 @@
 import { settings } from './settings.ts';
 /** Sounds and music made in the browser, so there is nothing to download. */
+let wall: BiquadFilterNode | null = null, muffled = false;
+/** The music comes through the doors: 0 shut, 1 open. */
+export function muffle(k: number) { const m = k < 0.98; if (m === muffled && !m) return; muffled = m; if (ctx && wall) wall.frequency.setTargetAtTime(420 * Math.pow(18000 / 420, k), ctx.currentTime, 0.08); }
 let ctx: AudioContext | null = null, fx: GainNode, music: GainNode, noiseBuf: AudioBuffer, timer = 0;
 export function volumes() { if (!ctx) return; const t = ctx.currentTime; fx.gain.setTargetAtTime(settings.fx * 0.7, t, 0.05); music.gain.setTargetAtTime(settings.music * 0.55, t, 0.15); if (settings.music > 0) band(); }
 /** Browsers allow sound only after a tap. */
 export function wake() {
   if (!ctx) {
-    ctx = new AudioContext(); const squash = ctx.createDynamicsCompressor(); squash.connect(ctx.destination); fx = ctx.createGain(); music = ctx.createGain(); fx.gain.value = music.gain.value = 0; fx.connect(squash); music.connect(squash);
+    ctx = new AudioContext(); const squash = ctx.createDynamicsCompressor(); squash.connect(ctx.destination); fx = ctx.createGain(); music = ctx.createGain(); fx.gain.value = music.gain.value = 0; fx.connect(squash); wall = ctx.createBiquadFilter(); wall.type = 'lowpass'; wall.Q.value = 0.4; wall.frequency.value = muffled ? 420 : 18000; music.connect(wall); wall.connect(squash);
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; volumes();
   }
   if (ctx.state !== 'running' && !document.hidden) void ctx.resume();
@@ -28,6 +31,16 @@ export const sound = {
   tap() { tone(700, 0, 0.03, 0.05, 'triangle'); },
   lever() { hiss(0, 0.12, 0.3, 900, 1.2, 300); tone(190, 0.04, 0.16, 0.18, 'square', 90); },
   reel() { tone(240, 0, 0.09, 0.2, 'square', 130); hiss(0, 0.05, 0.25, 1500); },
+  gulp() { for (const [i, f] of [260, 230, 205].entries()) { tone(f, i * 0.2, 0.09, 0.16, 'sine', f * 0.55); hiss(i * 0.2, 0.05, 0.05, 500); } },
+  slam() { tone(210, 0, 0.09, 0.4, 'sine', 90); tone(2300, 0, 0.05, 0.09, 'triangle'); hiss(0, 0.04, 0.35, 1300); },
+  clink() { tone(1500, 0, 0.05, 0.05, 'triangle'); hiss(0, 0.04, 0.14, 700); },
+  door() { hiss(0, 1.1, 0.09, 260, 0.8, 520); tone(92, 0.02, 0.2, 0.22, 'sine', 60); hiss(0.02, 0.05, 0.12, 1600); },
+  light() { hiss(0, 0.05, 0.3, 4200); hiss(0.12, 0.05, 0.35, 3800); hiss(0.17, 0.9, 0.05, 900, 0.5, 700); },
+  ash() { tone(1900, 0, 0.03, 0.05, 'triangle'); tone(1900, 0.3, 0.03, 0.05, 'triangle'); },
+  pop() { tone(420, 0, 0.09, 0.12, 'sine', 900); },
+  clap() { hiss(0, 0.07, 0.4, 1500, 0.7, 900); hiss(0.008, 0.03, 0.25, 3200); },
+  thump() { tone(120, 0, 0.16, 0.5, 'sine', 55); hiss(0, 0.05, 0.3, 500); },
+  laugh(high: boolean) { for (let i = 0; i < 6; i++) { const f = (high ? 390 : 210) * (1 - i * 0.045); tone(f * 1.15, 0.1 + i * 0.17, 0.1, 0.1, 'triangle', f * 0.85); hiss(0.1 + i * 0.17, 0.08, 0.05, f * 4, 2); } },
   chop() { tone(1250, 0, 0.022, 0.05, 'square'); hiss(0, 0.045, 0.2, 5200, 1.5); },
   sniff() { hiss(0, 0.95, 0.42, 1700, 0.7, 4200); hiss(1.15, 0.22, 0.32, 2600, 0.9, 4600); },
 };

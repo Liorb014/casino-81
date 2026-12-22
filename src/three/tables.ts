@@ -454,7 +454,7 @@ class RouletteParts {
     if (!m || m.s.result === null) { this.ball.visible = m?.s.history.length > 0; if (this.ball.visible) this.put(m!.s.history[0], 0, 0.305, -0.024); return; }
     this.ball.visible = true;
     if (!spin) return this.put(m.s.result, 0, 0.305, -0.024);
-    const T = 7800, e = Math.min(1, (m.s.total - this.t.left(now)) / T), f = (1 - e) ** 2.1; // how far the ball still has to go, in turns against the wheel
+    const T = m.s.total - 250, e = Math.min(1, (m.s.total - this.t.left(now)) / T), f = (1 - e) ** 2.1; // how far the ball still has to go, in turns against the wheel
     const drop = THREE.MathUtils.smoothstep(e, 0.62, 0.93), hop = e > 0.66 && e < 0.97 ? Math.abs(Math.sin((e - 0.66) * 46)) * 0.05 * (1 - (e - 0.66) / 0.31) : 0;
     if (hop < 0.004 && e > 0.66 && e < 0.97 && now - this.lastHit > 110) { this.lastHit = now; sound.tick(this.t.msg!.seats.length > 0 && (this.t as any).near()); }
     this.put(m.s.result, -f * Math.PI * 2 * 15, THREE.MathUtils.lerp(0.528, 0.305, drop), THREE.MathUtils.lerp(0.03, -0.024, drop) + hop);
@@ -475,7 +475,7 @@ class WheelParts {
     if (!near) return; const m = this.t.msg, on = new THREE.Color('#ffdf9a').multiplyScalar(1.8), off = new THREE.Color('#6b4a1c'), sp = m?.s.phase === 'spin' ? 90 : m?.s.phase === 'show' ? 160 : 420;
     for (let i = 0; i < 36; i++) this.bulbs.setColorAt(i, (i + Math.floor(now / sp)) % 3 === 0 ? off : on); this.bulbs.instanceColor!.needsUpdate = true;
     const r = m ? (m.s.result ?? m.s.history[0] ?? 0) : 0, stop = (r / 54) * Math.PI * 2;
-    if (m?.s.phase === 'spin') { const e = Math.min(1, (m.s.total - this.t.left(now)) / 7600), f = (1 - e) ** 2.6; this.a = stop - f * Math.PI * 2 * 6; } else this.a += (((stop - this.a) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI) * Math.min(1, dt * 6);
+    if (m?.s.phase === 'spin') { const e = Math.min(1, (m.s.total - this.t.left(now)) / (m.s.total - 200)), f = (1 - e) ** 2.15; /* it comes to rest a moment before the countdown ends */ this.a = stop - f * Math.PI * 2 * 6; } else this.a += (((stop - this.a) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI) * Math.min(1, dt * 6);
     this.w.rotation.z = this.a; const peg = Math.floor((this.a / (Math.PI * 2)) * 54 + 0.5); if (peg !== this.lastPeg) { this.lastPeg = peg; this.f = 0.5; if (m?.s.phase === 'spin') sound.tick((this.t as any).near()); } this.f *= Math.exp(-dt * 12); this.flap.rotation.z = -this.f;
   }
 }

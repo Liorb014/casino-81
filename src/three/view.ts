@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { settings } from '../settings.ts';
-import { BJ, GAMES, PLAZA_X, PLAZA_Z, RL, WING_HALF, bjPoint, inWing, pkPoint, slotX, walkable, wingLength, type Game } from '../../shared/layout.ts';
+import { BJ, DOOR_W, GAMES, LOBBY_X, LOBBY_Z, PLAZA_X, PLAZA_Z, RL, WING_HALF, bjPoint, inWing, pkPoint, slotX, walkable, wingLength, type Game } from '../../shared/layout.ts';
 import { PLAZA_H, WING_H } from './hall.ts';
 import type { Body } from './crowd.ts';
 import { SCREEN, TOP_Y, pokerMid, type TableView } from './tables.ts';
@@ -23,14 +23,21 @@ export class View {
   private want = new THREE.PerspectiveCamera(); private bob = 0; private eyeY = 1.6;
   /** Whether the camera may leave the game to show the player's own line. */
   cine = true; private shot = -1;
+  /** Seconds left of looking at the player's own character from the front, for a gesture. */
+  self = 0;
+  showMe(s: number) { if (this.mode === 'float') return; this.self = s; this.blend(); }
+  get facing() { return this.self > 0 && this.mode !== 'float'; }
   moving = false; seatPitch = -0.4;
   /** While choosing how the character looks, the camera stands in front of it. */
   mirror = false;
+  /** Coming in from the street: the character walks through the lobby by itself until a finger takes over. `door` is how far the doors are open. */
+  intro = 0; door: () => number = () => 1; onIntro: (what: 'greet' | 'in') => void = () => {};
+  walkIn() { this.intro = 1; this.mode = 'eyes'; this.yaw = Math.PI; this.pitch = 0.02; this.blend(); }
   /** Before signing in, the camera drifts through the casino. */
   drift = false; private dt = 0;
   places: Record<Game, number> = { blackjack: 4, poker: 2, roulette: 2, wheel: 2, crash: 2, slots: 4 };
   setMode(m: Mode, me?: Body) {
-    if (m === this.mode) return;
+    if (m === this.mode) return; this.intro = 0;
     if (m === 'float') { this.fly.copy(this.cam.position); this.fly.y = Math.min(3.1, this.fly.y + 0.9); const f = new THREE.Vector3(0, 0, -1).applyQuaternion(this.cam.quaternion); this.fyaw = Math.atan2(f.x, f.z); this.fpitch = -0.3; this.fly.x -= Math.sin(this.fyaw) * 1.2; this.fly.z -= Math.cos(this.fyaw) * 1.2; this.clampFly(); }
     if (m === 'eyes' && me) { this.yaw = me.pub.table ? me.try : this.yaw; this.pitch = me.pub.table ? this.seatPitch : -0.05; }
     this.mode = m; this.pan = { x: 0, y: 0, z: 1 }; this.blend();
@@ -38,7 +45,7 @@ export class View {
   /** Start a smooth move from the present picture to the next one. */
   blend() { this.k = 0; this.p0.copy(this.cam.position); this.q0.copy(this.cam.quaternion); this.f0 = this.cam.fov; }
   drag(dx: number, dy: number, h: number) {
-    const s = (2.3 / h) * settings.look;
+    if (this.facing) { this.self = 0; this.blend(); } const s = (2.3 / h) * settings.look;
     if (this.mode === 'close') { this.pan.x = THREE.MathUtils.clamp(this.pan.x + dx * s, -0.9, 0.9); this.pan.y = THREE.MathUtils.clamp(this.pan.y + dy * s, -0.7, 0.7); }
     else if (this.mode === 'float') { this.fyaw += dx * s; this.fpitch = THREE.MathUtils.clamp(this.fpitch + dy * s, -1.45, 1.2); }
     else { this.yaw += dx * s; this.pitch = THREE.MathUtils.clamp(this.pitch + dy * s, -1.25, 1.2); }
@@ -50,10 +57,11 @@ export class View {
   }
   private inside(x: number, z: number) {
     if (Math.abs(x) < PLAZA_X - 0.4 && Math.abs(z) < PLAZA_Z - 0.4) return PLAZA_H - 0.6;
+    if (Math.abs(x) < LOBBY_X && z > PLAZA_Z - 0.5 && z < LOBBY_Z - 0.4) { if (z < PLAZA_Z + 0.4) return Math.abs(x) < DOOR_W - 0.25 && this.door() > 0.5 ? 2.9 : 0; return Math.abs(x) < LOBBY_X - 0.4 ? 4.1 : 0; }
     for (const g of GAMES) { const a = inWing(g, x, z); if (a.along > -0.5 && a.along < wingLength(g, this.places[g]) - 0.5 && Math.abs(a.lat) < WING_HALF - 0.5) return WING_H - 0.5; }
     return 0;
   }
-  private clampFly() { if (!this.inside(this.fly.x, this.fly.z)) { this.fly.x = THREE.MathUtils.clamp(this.fly.x, -PLAZA_X + 1, PLAZA_X - 1); this.fly.z = THREE.MathUtils.clamp(this.fly.z, -PLAZA_Z + 1, PLAZA_Z - 1); } this.fly.y = THREE.MathUtils.clamp(this.fly.y, 0.35, this.inside(this.fly.x, this.fly.z)); }
+  private clampFly() { if (!this.inside(this.fly.x, this.fly.z)) { if (this.fly.z > PLAZA_Z && Math.abs(this.fly.x) < LOBBY_X) { this.fly.x = THREE.MathUtils.clamp(this.fly.x, -LOBBY_X + 0.6, LOBBY_X - 0.6); this.fly.z = THREE.MathUtils.clamp(this.fly.z, PLAZA_Z + 0.5, LOBBY_Z - 0.6); return void (this.fly.y = THREE.MathUtils.clamp(this.fly.y, 0.35, 4.1)); } this.fly.x = THREE.MathUtils.clamp(this.fly.x, -PLAZA_X + 1, PLAZA_X - 1); this.fly.z = THREE.MathUtils.clamp(this.fly.z, -PLAZA_Z + 1, PLAZA_Z - 1); } this.fly.y = THREE.MathUtils.clamp(this.fly.y, 0.35, this.inside(this.fly.x, this.fly.z)); }
 
   /** Backs away along `dir` until all the points are inside the free part of the screen. */
   private frame(points: THREE.Vector3[], dir: THREE.Vector3, up: THREE.Vector3, min: number, max: number) {
@@ -105,7 +113,7 @@ export class View {
 
   update(dt: number, me: Body | undefined, table: TableView | undefined, walkTo: (x: number, z: number, ry: number) => void) {
     let fov = this.fov; const e = new THREE.Euler(0, 0, 0, 'YXZ'); this.moving = false;
-    if (this.drift) { this.dt += dt; const a = this.dt * 0.05; this.pos.set(Math.sin(a) * 6.5, 2.5 + Math.sin(a * 2) * 0.4, Math.cos(a) * 6.5); this.q.setFromEuler(e.set(-0.1, a + Math.sin(a * 1.3) * 0.5, 0)); fov = 62; }
+    if (this.drift) { this.dt += dt; const a = this.dt * 0.22; this.pos.set(Math.sin(a) * 0.7, 1.75 + Math.sin(a * 0.7) * 0.12, PLAZA_Z + 5.9 - Math.cos(a * 0.6) * 0.5); this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(0, 2.05, PLAZA_Z); this.q.copy(this.want.quaternion); fov = this.cam.aspect < 1 ? 62 : 56; }
     else if (this.mirror && me) {
       // The character stands in the part of the screen that the list leaves free: all of it beside the list, or down to the waist above it.
       const r = me.p.root, f = r.rotation.y, wide = this.pad.side > 0, lo = wide ? 0.04 : this.pad.bottom, hi = wide ? 0.04 : 64 / innerHeight, tall = wide ? 1.95 : 1.0, mid = wide ? 0.93 : 1.42, span = tall / (1 - lo - hi), d = span / 2 / Math.tan((44 * Math.PI) / 360);
@@ -116,18 +124,25 @@ export class View {
       const r = me.p.root, t = me.p.line.t, slot = table.info.game === 'slots', f = t < 5.4 ? 0 : 1, L = (x: number, y: number, z: number) => r.localToWorld(new THREE.Vector3(x, y, z)), from = f ? L(slot ? 0.56 : 0.3, 1.43, slot ? 0.5 : 0.85) : L(slot ? 0.72 : 0.62, 1.4, slot ? 0.12 : 0.62), to = f ? L(0, 1.36, 0.06) : L(0.02, 1.06, 0.3); if (f !== this.shot) { this.shot = f; if (!f) this.blend(); }
       this.pos.copy(from); this.want.up.set(0, 1, 0); this.want.position.copy(from); this.want.lookAt(to); this.q.copy(this.want.quaternion); fov = this.cam.aspect < 1 ? 60 : 50; me.p.headYaw = me.p.headPitch = 0;
     }
+    else if (this.facing && me && me.path.length === 0 && Math.hypot(this.stick.x, this.stick.y) < 0.08) {
+      this.self -= dt; if (this.self <= 0) this.blend(); const r = me.p.root, sit = me.p.pose === 'sit', slot = table?.info.game === 'slots', L = (x: number, y: number, z: number) => r.localToWorld(new THREE.Vector3(x, y, z)), far = this.cam.aspect < 1 ? 1.25 : 1; this.pos.copy(slot ? L(0.75, 1.5, 0.62) : sit ? L(0.42 * far, 1.58, 1.35 * far) : L(0.6 * far, 1.62, 2.1 * far)); this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(L(0, sit ? 1.3 : 1.2, 0.05)); this.q.copy(this.want.quaternion); fov = 54; me.p.headYaw = me.p.headPitch = 0;
+    }
     else if (this.mode === 'close' && table && me) { fov = this.close(table, me.pub.seat); this.shot = -1; }
     else if (this.mode === 'float' || !me) {
-      const s = this.stick, sp = 4.2 * dt, sx = Math.sin(this.fyaw), cz = Math.cos(this.fyaw), old = this.fly.clone();
+      const s = this.stick, sp = 7.5 * dt, sx = Math.sin(this.fyaw), cz = Math.cos(this.fyaw), old = this.fly.clone();
       this.fly.x += (sx * s.y - cz * s.x) * sp; this.fly.z += (cz * s.y + sx * s.x) * sp; this.fly.y += (s.up * 0.7 + Math.sin(this.fpitch) * s.y * 0.8) * sp;
       if (!this.inside(this.fly.x, this.fly.z)) { if (this.inside(this.fly.x, old.z)) this.fly.z = old.z; else if (this.inside(old.x, this.fly.z)) this.fly.x = old.x; else { this.fly.x = old.x; this.fly.z = old.z; } } this.clampFly();
       this.pos.copy(this.fly); this.q.setFromEuler(e.set(this.fpitch, this.fyaw + Math.PI, 0)); fov = 68;
     } else {
       const r = me.p.root, walkingIn = me.path.length > 0;
-      if (!me.pub.table && !walkingIn) {
+      if (this.intro && (me.pub.table || walkingIn || me.p.lining || me.p.root.position.z < 6.9 || Math.hypot(this.stick.x, this.stick.y) > 0.25)) { this.intro = 0; }
+      if (this.intro) {
+        const p = r.position, hold = p.z < PLAZA_Z + 3.1 && p.z > PLAZA_Z + 1.6 && this.door() < 0.86; if (this.intro === 1 && p.z < PLAZA_Z + 4.4) { this.intro = 2; this.onIntro('greet'); }
+        if (!hold) { p.z -= 2.1 * dt; p.x -= Math.sign(p.x) * Math.min(Math.abs(p.x), dt * 0.22); this.moving = true; if (p.z < 7) this.onIntro('in'); } r.rotation.y = Math.PI; me.try = Math.PI; me.tx = p.x; me.tz = p.z; walkTo(p.x, p.z, Math.PI);
+      } else if (!me.pub.table && !walkingIn) {
         const s = me.p.lining ? { x: 0, y: 0 } : this.stick, l = Math.hypot(s.x, s.y);
         if (l > 0.08) {
-          const v = 3.1 * dt * Math.min(1, l), a = Math.atan2(s.x, s.y), dx = Math.sin(this.yaw - a) * v, dz = Math.cos(this.yaw - a) * v, x = r.position.x, z = r.position.z;
+          const v = 5.4 * dt * Math.min(1, l), a = Math.atan2(s.x, s.y), dx = Math.sin(this.yaw - a) * v, dz = Math.cos(this.yaw - a) * v, x = r.position.x, z = r.position.z;
           if (walkable(x + dx, z + dz, this.places)) { r.position.x += dx; r.position.z += dz; } else if (walkable(x + dx, z, this.places)) r.position.x += dx; else if (walkable(x, z + dz, this.places)) r.position.z += dz;
           me.tx = r.position.x; me.tz = r.position.z; this.moving = true;
         }
@@ -148,9 +163,9 @@ export class View {
     // An upright phone sees too little to the sides with the same lens.
     if (this.mode !== 'close' && !this.mirror && c.aspect < 1) c.fov = Math.min(84, c.fov * 1.12);
     // Buttons cover the bottom of the screen, so the middle of the picture moves up.
-    const lift = this.mode === 'close' && this.cine && me?.p.line && me.p.line.t < 8.8 ? this.pad.bottom * 0.5 : this.mode === 'close' || this.drift ? 0 : this.mirror ? 0 : this.pad.bottom * 0.42; this.lift += (lift - this.lift) * Math.min(1, dt * 6); this.slide += ((this.mirror ? this.pad.side : 0) - this.slide) * Math.min(1, dt * 6);
+    const lift = this.mode === 'close' && this.cine && me?.p.line && me.p.line.t < 8.8 ? this.pad.bottom * 0.5 : this.facing ? this.pad.bottom * 0.4 : this.mode === 'close' || this.drift ? 0 : this.mirror ? 0 : this.pad.bottom * 0.42; this.lift += (lift - this.lift) * Math.min(1, dt * 6); this.slide += ((this.mirror ? this.pad.side : 0) - this.slide) * Math.min(1, dt * 6);
     const vw = innerWidth, vh = innerHeight; c.setViewOffset(vw, vh, Math.round(this.slide * vw), Math.round(this.lift * vh), vw, vh);
     c.updateProjectionMatrix(); c.updateMatrixWorld();
-    me?.p.hideHead(this.mode === 'eyes' && !this.mirror && this.k > 0.6);
+    me?.p.hideHead(this.mode === 'eyes' && !this.mirror && !this.facing && this.k > 0.6);
   }
 }

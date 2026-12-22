@@ -18,8 +18,9 @@ export class LineShow {
   t: number; fit: Fit;
   private g: THREE.InstancedMesh; private card: THREE.Mesh; private note: THREE.Mesh; private stand: THREE.Group | null = null; private beats = 0;
   private a: { h: THREE.Vector3; l: THREE.Vector3; s: number; d: number }[] = [];
-  constructor(start: number, public spot: Spot, fit: (nose: THREE.Vector3) => Fit, private beat: (name: 'chop' | 'sniff') => void) {
-    this.t = start; const m = M(); this.fit = fit(new THREE.Vector3(0, spot.y + 0.078, spot.z - 0.012));
+  /** `bare`: without a straw, the nose goes right down to the table. */
+  constructor(start: number, public spot: Spot, public bare: boolean, fit: (nose: THREE.Vector3, face: number) => Fit, private beat: (name: 'chop' | 'sniff') => void) {
+    this.t = start; const m = M(); this.fit = bare ? fit(new THREE.Vector3(0, spot.y + 0.011, spot.z), 1.24) : fit(new THREE.Vector3(0, spot.y + 0.078, spot.z - 0.012), 1.05);
     this.g = new THREE.InstancedMesh(grains(), m.powder, N); this.g.frustumCulled = false; let seed = 7; const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     for (let i = 0; i < N; i++) { const a = r() * 6.283, q = Math.sqrt(r()) * 0.021, h = (1 - q / 0.021) * 0.013 * r(); this.a.push({ h: new THREE.Vector3(Math.cos(a) * q, h, Math.sin(a) * q * 0.8), l: new THREE.Vector3((r() * 2 - 1) * HALF, r() * 0.0035, (r() + r() - 1) * 0.0052), s: 0.0011 + r() * 0.0021, d: r() }); }
     this.card = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.054, 0.0012), m.card); this.note = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, 1, 12, 1, true).translate(0, -0.5, 0), m.note); (m.note as THREE.MeshStandardMaterial).side = THREE.DoubleSide; this.card.castShadow = this.note.castShadow = true;
@@ -36,7 +37,7 @@ export class LineShow {
   hand(nose: THREE.Vector3, w: THREE.Vector3, f: THREE.Vector3, n: THREE.Vector3) {
     const t = this.t, { y, z } = this.spot, c = this.chop();
     w.set(-0.05 + c.x * 0.9, y + 0.075 + c.hop, z - 0.125); f.set(0.28, -0.42, 1); n.set(0.5, -0.8, -0.1);
-    const s = ss(2.75, 3.3, t); if (s) { w.lerp(new THREE.Vector3(nose.x - 0.115, nose.y - 0.035, nose.z - 0.045), s); f.lerp(new THREE.Vector3(1, 0.02, 0.42), s); n.lerp(new THREE.Vector3(0.1, -1, -0.2), s); }
+    const s = ss(2.75, 3.3, t); if (s && this.bare) { w.lerp(new THREE.Vector3(-0.25, y + 0.03, z - 0.1), s); f.lerp(new THREE.Vector3(0.45, -0.1, 1), s); n.lerp(new THREE.Vector3(0, -1, 0), s); } else if (s) { w.lerp(new THREE.Vector3(nose.x - 0.115, nose.y - 0.035, nose.z - 0.045), s); f.lerp(new THREE.Vector3(1, 0.02, 0.42), s); n.lerp(new THREE.Vector3(0.1, -1, -0.2), s); }
   }
   private chop() { const t = this.t, on = t > 0.85 && t < 2.75; return { x: on ? Math.sin((t - 0.85) * 3.3) * HALF * 0.8 : 0, hop: on ? Math.max(0, Math.sin(t * 27)) * 0.02 : 0.004, on }; }
   update(dt: number, nose: THREE.Vector3) {
@@ -45,7 +46,7 @@ export class LineShow {
     this.root.visible = t < LINE_S; if (this.root.visible) {
       this.a.forEach((a, i) => { const k = ss(a.d * 0.5, a.d * 0.5 + 0.5, mix), gone = t > 3.9 && a.l.x < x + 0.012 * a.d - 0.004; p.lerpVectors(a.h, a.l, k); p.y += (1 - out) * 0.06 + a.s * 0.5; p.x += c.on && k > 0.05 && k < 0.95 ? Math.sin(t * 40 + i) * 0.0015 : 0; m.compose(p.set(p.x, p.y + y, p.z + z), q, s.setScalar(gone || t > 5.25 || out < a.d * 0.8 ? 0 : a.s)); this.g.setMatrixAt(i, m); }); this.g.instanceMatrix.needsUpdate = true;
       this.card.visible = t > 0.7 && t < 2.95; this.card.position.set(c.x, y + 0.028 + c.hop + ss(2.75, 2.95, t) * 0.05, z); this.card.rotation.set(-0.2, Math.sin(t * 5) * 0.35, 0);
-      this.note.visible = t > 3.05 && t < 5.6; if (this.note.visible) { this.note.position.copy(nose); const to = p.set(nose.x + 0.004, Math.max(y + 0.003, nose.y - 0.085), nose.z + 0.012).sub(nose), L = to.length(); this.note.scale.set(1, L, 1); this.note.quaternion.setFromUnitVectors(s.set(0, -1, 0), to.divideScalar(L)); }
+      this.note.visible = !this.bare && t > 3.05 && t < 5.6; if (this.note.visible) { this.note.position.copy(nose); const to = p.set(nose.x + 0.004, Math.max(y + 0.003, nose.y - 0.085), nose.z + 0.012).sub(nose), L = to.length(); this.note.scale.set(1, L, 1); this.note.quaternion.setFromUnitVectors(s.set(0, -1, 0), to.divideScalar(L)); }
       if (this.stand) this.stand.scale.setScalar(Math.max(0.001, ss(0, 0.3, t) * (1 - ss(6.5, 6.95, t))));
     }
     const b = t < 0.85 ? 0 : t < 2.75 ? Math.floor((t * 27) / (Math.PI * 2)) : t < 3.9 ? 1000 : 2000; if (b !== this.beats) { this.beats = b; if (b && b < 1000) this.beat('chop'); else if (b === 2000 && t < 4.4) this.beat('sniff'); }

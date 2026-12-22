@@ -1,5 +1,5 @@
-import { MAX_X, crashFrom, multAt, timeOf } from '../../shared/crash.ts';
-import { MAX_BET, Refuse, Table, amount } from './base.ts';
+import { CRASH_BET, MAX_X, capOf, crashFrom, multAt, timeOf } from '../../shared/crash.ts';
+import { Refuse, Table, amount } from './base.ts';
 
 interface CBet { amt: number; auto: number; out: number; won: number }
 /** 81x on crash. The point where it ends is known only here until it happens. */
@@ -18,13 +18,13 @@ export class Crash extends Table {
       // The server's own clock decides, even when the end was reached and the next tick hasn't come yet.
       const m = multAt(now - this.start);
       if (m >= this.point && this.point < MAX_X) throw new Refuse('too_late');
-      this.cash(pid, b, Math.min(m, this.point));
+      this.cash(pid, b, Math.min(m, this.point, capOf(b.amt)));
       return;
     }
     if (this.phase !== 'bet') throw new Refuse('closed');
     if (a.t === 'bet') {
-      const n = amount(a.amt), b = this.bets.get(pid);
-      if ((b?.amt ?? 0) + n > MAX_BET) throw new Refuse('max_bet');
+      const n = amount(a.amt, CRASH_BET), b = this.bets.get(pid);
+      if ((b?.amt ?? 0) + n > CRASH_BET) throw new Refuse('max_fly');
       if (!this.bank.take(pid, n)) throw new Refuse('no_chips');
       if (b) b.amt += n; else this.bets.set(pid, { amt: n, auto: this.auto(a.auto), out: 0, won: 0 });
       this.ready.delete(pid);
@@ -68,7 +68,9 @@ export class Crash extends Table {
     } else if (this.phase === 'fly') {
       const m = multAt(now - this.start), reach = Math.min(m, this.point);
       const over = now - this.start >= timeOf(this.point);
-      for (const [pid, b] of this.bets) if (!b.out && b.auto && b.auto <= reach && (b.auto < this.point || this.point === MAX_X)) this.cash(pid, b, b.auto);
+      for (const [pid, b] of this.bets) { // where the player asked to get out, and at the latest where a bet of this size ends
+        const cap = capOf(b.amt), at = b.auto ? Math.min(b.auto, cap) : cap; if (!b.out && at <= reach && (at < this.point || this.point === MAX_X)) this.cash(pid, b, at);
+      }
       if (!over) return;
       for (const [pid, b] of this.bets) if (!b.out) {
         if (this.point === MAX_X) this.cash(pid, b, MAX_X); // reached the top: everyone still in is paid 81 times

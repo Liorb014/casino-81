@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { GAMES, PLAZA_X, PLAZA_Z, WINGS, WING_HALF, wingLength, type Game } from '../../shared/layout.ts';
+import { DOOR_W, GAMES, LOBBY_X, PLAZA_X, PLAZA_Z, WINGS, WING_HALF, wingLength, type Game } from '../../shared/layout.ts';
 import { GAME_COLOR, GAME_NAME, carpet, ceiling, checker, glow, neon, plazaFloor, wall } from './textures.ts';
 
 export const WING_H = 4.6, PLAZA_H = 7.6;
@@ -38,12 +38,13 @@ export class Hall {
     const X = PLAZA_X, Z = PLAZA_Z, H = PLAZA_H, r = this.root;
     const fl = this.plane(Z * 2, Z * 2, new THREE.MeshStandardMaterial({ map: plazaFloor(), roughness: 0.22, metalness: 0.05 }), r, 0, 0, 0, -Math.PI / 2, 0); fl.receiveShadow = true;
     const ck = this.tiled(checker(), X - Z, Z * 2, 2.75, 2.75), side = new THREE.MeshStandardMaterial({ map: ck, roughness: 0.22, metalness: 0.05 });
-    for (const s of [-1, 1]) { const f = this.plane(X - Z, Z * 2, side, r, (s * (X + Z)) / 2, 0, 0, -Math.PI / 2, 0); f.receiveShadow = true; this.plane(12, 12, this.pool('#ffd092', 0.2), r, s * 14, 0.012, 0, -Math.PI / 2, 0); }
+    for (const s of [-1, 1]) { const f = this.plane(X - Z, Z * 2, side, r, (s * (X + Z)) / 2, 0, 0, -Math.PI / 2, 0); f.receiveShadow = true; this.plane(12, 12, this.pool('#ffd092', 0.2), r, s * 15.5, 0.012, 0, -Math.PI / 2, 0); }
     this.plane(X * 2, Z * 2, new THREE.MeshStandardMaterial({ map: this.tiled(this.ceil, X * 2, Z * 2, 2.2, 2.2), roughness: 0.8, emissive: '#3a2412', emissiveIntensity: 0.35 }), r, 0, H, 0, Math.PI / 2, 0);
     // walls beside the openings, and above them with the game's name
     const solid = new THREE.MeshStandardMaterial({ map: this.tiled(this.mats.get('roulette')!.wall, 2, 5, 3.4, 5.1), roughness: 0.75 }), dark = new THREE.MeshStandardMaterial({ color: '#1c1013', roughness: 0.6 });
+    const E = WINGS.slots.cx + WING_HALF;
     for (const s of [-1, 1]) {
-      const ry = s < 0 ? 0 : Math.PI; for (const [x, w] of [[0, 2.6], [-(X + 19.3) / 2, X - 19.3], [(X + 19.3) / 2, X - 19.3]] as const) this.plane(w, H, solid, r, x, H / 2, s * Z, 0, ry);
+      const ry = s < 0 ? 0 : Math.PI; for (const [x, w] of [...(s < 0 ? [[0, LOBBY_X * 2]] : [[-(LOBBY_X + DOOR_W) / 2, LOBBY_X - DOOR_W], [(LOBBY_X + DOOR_W) / 2, LOBBY_X - DOOR_W]]), [-(X + E) / 2, X - E], [(X + E) / 2, X - E]] as [number, number][]) this.plane(w, H, solid, r, x, H / 2, s * Z, 0, ry);
       for (const q of [-1, 1]) this.plane(Z - WING_HALF, H, solid, r, s * X, H / 2, q * (WING_HALF + 1), 0, s < 0 ? Math.PI / 2 : -Math.PI / 2);
     }
     for (const g of GAMES) {
@@ -52,9 +53,16 @@ export class Hall {
       at(new THREE.Mesh(new THREE.PlaneGeometry(8, 2), M.sign), (H + WING_H) / 2 - 0.05, 0.1); at(new THREE.Mesh(new THREE.PlaneGeometry(11, 4), M.halo), (H + WING_H) / 2, 0.06);
       for (const y of [WING_H + 0.2, H - 0.25]) at(new THREE.Mesh(new THREE.BoxGeometry(WING_HALF * 2 - 0.4, 0.05, 0.05), M.strip), y, 0.12);
     }
+    // over the doors to the lobby, and the sign on the wall across from them
+    this.plane(DOOR_W * 2, H - 3.2, dark, r, 0, (H + 3.2) / 2, Z, 0, Math.PI);
+    const big = new THREE.MeshBasicMaterial({ map: neon('CASINO 81', '#ffb24a'), transparent: true, depthWrite: false, toneMapped: false }), halo = this.pool('#ff9a3c', 0.32); this.plane(6, 1.5, big, r, 0, 4.7, -Z + 0.08, 0, 0); this.plane(8, 3.6, halo, r, 0, 4.7, -Z + 0.05, 0, 0); this.plane(4.8, 1.2, big, r, 0, 4.5, Z - 0.08, 0, Math.PI); this.plane(7, 3, halo, r, 0, 4.5, Z - 0.05, 0, Math.PI);
+    const bar = new THREE.Mesh(new RoundedBoxGeometry(5.2, 1.08, 0.7, 4, 0.05), new THREE.MeshStandardMaterial({ color: '#35160f', roughness: 0.35 })); bar.position.set(0, 0.54, -Z + 0.62); r.add(bar);
+    const glass: [number, number, string][] = []; for (let y = 0; y < 3; y++) for (let i = 0; i < 17; i++) glass.push([-2.3 + i * 0.2875, 1.42 + y * 0.55, ['#e08a2c', '#5fd08a', '#c8324a', '#f2e2b0', '#4aa3e0', '#8a4a1c'][(i * 5 + y * 3) % 6]!]);
+    const bot = mergeGeometries([new THREE.CylinderGeometry(0.045, 0.045, 0.26, 12).translate(0, 0.13, 0), new THREE.CylinderGeometry(0.016, 0.044, 0.07, 12).translate(0, 0.295, 0), new THREE.CylinderGeometry(0.016, 0.016, 0.08, 8).translate(0, 0.36, 0)])!, bs = new THREE.InstancedMesh(bot, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.08, metalness: 0.2, emissive: '#3a2412', emissiveIntensity: 0.6 }), glass.length); glass.forEach(([x, y, c], i) => { bs.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, y, -Z + 0.2)); bs.setColorAt(i, new THREE.Color(c)); }); r.add(bs);
+    r.add(new THREE.Mesh(mergeGeometries([...[0, 1, 2].map((y) => new THREE.BoxGeometry(5, 0.03, 0.26).translate(0, 1.405 + y * 0.55, -Z + 0.17)), new THREE.BoxGeometry(5.4, 0.06, 0.84).translate(0, 1.1, -Z + 0.62)])!, this.gold));
     // columns
     const shaft = new THREE.CylinderGeometry(0.34, 0.4, PLAZA_H - 1.1, 20), base = [new THREE.CylinderGeometry(0.56, 0.62, 0.35, 20).translate(0, 0.17, 0), new THREE.TorusGeometry(0.44, 0.07, 8, 24).rotateX(Math.PI / 2).translate(0, 0.42, 0), new THREE.CylinderGeometry(0.62, 0.38, 0.5, 20).translate(0, PLAZA_H - 0.35, 0), new THREE.TorusGeometry(0.39, 0.06, 8, 24).rotateX(Math.PI / 2).translate(0, PLAZA_H - 0.68, 0)];
-const at: [number, number][] = []; for (const a of [-1, 1]) for (const b of [-1, 1]) at.push([a * 0.78, b * (Z - 0.55)], [a * (X - 0.75), b * (Z - 0.62)], [a * (X - 0.55), b * (WING_HALF + 0.42)]);
+const at: [number, number][] = []; for (const a of [-1, 1]) for (const b of [-1, 1]) at.push([a * 3.5, b * (Z - 0.62)], [a * (X - 0.75), b * (Z - 0.62)], [a * (X - 0.55), b * (WING_HALF + 0.42)]);
     const put = (geo: THREE.BufferGeometry, mat: THREE.Material, y: number) => { const m = new THREE.InstancedMesh(geo, mat, at.length), M4 = new THREE.Matrix4(); at.forEach(([x, z], i) => m.setMatrixAt(i, M4.makeTranslation(x, y, z))); m.computeBoundingSphere(); r.add(m); };
     put(shaft, this.marble, PLAZA_H / 2); put(mergeGeometries(base)!, this.gold, 0);
     // the big chandelier
@@ -67,7 +75,7 @@ const at: [number, number][] = []; for (const a of [-1, 1]) for (const b of [-1,
     const hs = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowT, color: '#ffc877', opacity: 0.5, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })); hs.scale.setScalar(8.5); hs.position.y = PLAZA_H - 1.6; r.add(hs);
     this.plane(17, 17, this.pool('#ffd092', 0.22), r, 0, 0.012, 0, -Math.PI / 2, 0);
     // smaller lamps over the two ends
-    for (const s of [-1, 1]) { const c = new THREE.Group(); c.position.set(s * 14, H - 1.1, 0); c.scale.setScalar(0.62); c.add(...ch.children.map((o) => o.clone())); r.add(c); const h2 = hs.clone(); h2.scale.setScalar(5.5); h2.position.set(s * 14, H - 1.4, 0); r.add(h2); }
+    for (const s of [-1, 1]) { const c = new THREE.Group(); c.position.set(s * 15.5, H - 1.1, 0); c.scale.setScalar(0.62); c.add(...ch.children.map((o) => o.clone())); r.add(c); const h2 = hs.clone(); h2.scale.setScalar(5.5); h2.position.set(s * 15.5, H - 1.4, 0); r.add(h2); }
     // the middle of the plaza: two big dice over a round stand
     const st = [new THREE.CylinderGeometry(2.25, 2.35, 0.3, 64).translate(0, 0.15, 0), new THREE.CylinderGeometry(1.75, 1.85, 0.3, 64).translate(0, 0.45, 0), new THREE.CylinderGeometry(1.0, 1.35, 0.5, 48).translate(0, 0.85, 0)];
     const stand = new THREE.Mesh(mergeGeometries(st)!, new THREE.MeshStandardMaterial({ color: '#26161b', roughness: 0.18 })); stand.receiveShadow = true; r.add(stand);

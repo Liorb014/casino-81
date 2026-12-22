@@ -1,5 +1,10 @@
 /** "81x on crash": the multiplier climbs from 1.00 and never goes past this. */
 export const MAX_X = 81;
+/** The bigger the bet, the further it can fly: from this many chips, up to this multiplier. There the bet is paid by itself. */
+export const TIERS: [number, number][] = [[5, 16], [500, 36], [5000, 62], [10_000, 81]];
+export const capOf = (bet: number) => TIERS.reduce((a, [from, x]) => (bet >= from ? x : a), TIERS[0]![1]);
+/** The most chips on one flight. */
+export const CRASH_BET = 1_000_000;
 const K = 0.12;
 /** Multiplier after this many milliseconds in the air, cut to two digits. */
 export const multAt = (ms: number) => Math.min(MAX_X, Math.floor(Math.exp((K * Math.max(0, ms)) / 1000) * 100 + 1e-6) / 100);

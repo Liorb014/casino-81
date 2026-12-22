@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative, sep } from 'node:path';
@@ -26,7 +27,7 @@ export function createApp({ store, dist, rng, tickMs = 60 }: AppOptions) {
       const gz = /\.(html|js|css|json|svg|bin|webmanifest)$/.test(p) ? gzipSync(body, { level: 9 }) : null;
       files.set('/' + relative(dist, p).split(sep).join('/'), { body, gz, type });
     } } };
-    walk(dist);
+    walk(dist); const page = files.get('/index.html'); if (page) casino.version = createHash('sha256').update(page.body).digest('hex').slice(0, 12);
   }
 
   const ipOf = (req: IncomingMessage) => String(req.headers['x-forwarded-for'] ?? '').split(',')[0]!.trim() || req.socket.remoteAddress || '';

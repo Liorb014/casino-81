@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { settings } from '../settings.ts';
 import { Hall, reflections } from './hall.ts';
+import { screen } from './smoke.ts';
+import { Lobby } from './lobby.ts';
 import { ChipField } from './pieces.ts';
 import { Crowd } from './crowd.ts';
 import { TableView, type TableInfo, type TableMsg } from './tables.ts';
@@ -10,7 +12,7 @@ import { GAMES, WINGS, type Game } from '../../shared/layout.ts';
 
 /** The scene and everything in it. */
 export class World {
-  r: THREE.WebGLRenderer; scene = new THREE.Scene(); view = new View(); hall: Hall; chips: ChipField; crowd: Crowd; tables = new Map<number, TableView>();
+  r: THREE.WebGLRenderer; scene = new THREE.Scene(); view = new View(); hall: Hall; lobby = new Lobby(); chips: ChipField; crowd: Crowd; tables = new Map<number, TableView>();
   me = 0; low: boolean; private lamp: THREE.SpotLight; private fr = new THREE.Frustum(); private m = new THREE.Matrix4(); private ratio = 1; private slow = 0; private frames = 0; private since = 0; private pendingT = new Map<number, TableMsg>();
   private info = new Map<number, TableInfo>();
   onWalk: (x: number, z: number, ry: number) => void = () => {};
@@ -24,10 +26,10 @@ export class World {
     this.scene.add(new THREE.HemisphereLight('#ffdcae', '#4a2430', 0.75));
     // One real lamp with shadows, which goes to the table (or the person) the player is looking at.
     this.lamp = new THREE.SpotLight('#ffe3b8', 21, 9, 0.95, 0.75, 1.6); this.lamp.castShadow = true; this.lamp.shadow.mapSize.setScalar(this.low ? 1024 : 2048); this.lamp.shadow.bias = -0.0006; this.lamp.shadow.normalBias = 0.012; this.lamp.shadow.camera.near = 0.6; this.scene.add(this.lamp, this.lamp.target);
-    this.hall = new Hall(); this.chips = new ChipField(); this.crowd = new Crowd((id) => this.info.get(id)); this.scene.add(this.hall.root, this.chips.root, this.crowd.root);
-    this.hall.setPlaces(Object.fromEntries(GAMES.map((g) => [g, WINGS[g].minTables])) as Record<Game, number>); this.resize();
+    this.hall = new Hall(); this.chips = new ChipField(); this.crowd = new Crowd((id) => this.info.get(id)); this.scene.add(this.hall.root, this.lobby.root, this.chips.root, this.crowd.root);
+    this.hall.setPlaces(Object.fromEntries(GAMES.map((g) => [g, WINGS[g].minTables])) as Record<Game, number>); this.view.door = () => this.lobby.open; this.resize();
   }
-  resize() { const w = innerWidth, h = innerHeight; this.r.setPixelRatio(this.ratio); this.r.setSize(w, h, false); this.view.cam.aspect = w / h; }
+  resize() { const w = innerWidth, h = innerHeight; this.r.setPixelRatio(this.ratio); this.r.setSize(w, h, false); screen.h = this.r.domElement.height; this.view.cam.aspect = w / h; }
   setTables(list: [number, Game, number, number, number, number][]) {
     const seen = new Set<number>(), pl = Object.fromEntries(GAMES.map((g) => [g, WINGS[g].minTables])) as Record<Game, number>;
     for (const [id, game, idx, solo, people, free] of list) {
@@ -42,9 +44,9 @@ export class World {
   update(dt: number, now: number) {
     this.pace(now); // before drawing: a change of size empties the canvas
     const me = this.crowd.all.get(this.me), T = this.myTable(), v = this.view;
-    this.hall.update(now / 1000); v.update(dt, me, T, this.onWalk);
+    this.hall.update(now / 1000); this.lobby.update(dt, v.cam.position, me?.p.root.position ?? null, this.crowd.all.values()); v.update(dt, me, T, this.onWalk);
     this.fr.setFromProjectionMatrix(this.m.multiplyMatrices(v.cam.projectionMatrix, v.cam.matrixWorldInverse));
-    this.crowd.alone = T?.info.game === 'poker'; this.crowd.cine = v.cine && v.mode === 'close' && !!me?.p.line && me.p.line.t < 8.8;
+    this.crowd.alone = T?.info.game === 'poker'; this.crowd.cine = v.facing || v.cine && v.mode === 'close' && !!me?.p.line && me.p.line.t < 8.8;
     const near = v.mode === 'close' && T ? T.info.id : 0; this.crowd.update(dt, v.cam.position, this.me, v.moving, this.fr, near, T?.info.game === 'wheel' || T?.info.game === 'crash' || T?.info.game === 'slots'); for (const t of this.tables.values()) t.update(now, dt, v.cam.position, near === t.info.id); this.chips.update(dt);
     let best: TableView | undefined = v.mode === 'float' ? undefined : T, bd = 7.5; if (!best) for (const t of this.tables.values()) { const f = new THREE.Vector3(0, 0, -2.5).applyQuaternion(v.cam.quaternion).add(v.cam.position), d = Math.hypot(f.x - t.pose.x, f.z - t.pose.z); if (d < bd) { bd = d; best = t; } }
     const g = best?.info.game, p = best ? best.world(0, 0.9, g === 'wheel' || g === 'crash' ? -0.4 : 0) : new THREE.Vector3(v.cam.position.x, 0.9, v.cam.position.z).add(new THREE.Vector3(0, 0, -2).applyQuaternion(v.cam.quaternion).setY(0)), y = g === 'wheel' || g === 'crash' ? 4.3 : best ? 3.9 : 4.4;

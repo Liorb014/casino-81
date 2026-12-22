@@ -146,8 +146,14 @@ describe('81x on crash', () => {
     expect([...b.chips.values()]).toEqual([1100, 1150, 900]); expect((t.view(1, 0) as any).end).toBe(3);
   });
   it('pays everyone 81 times when it reaches the top', () => {
-    const b = new Purse([1]); const t = new Crash(1, 'crash', 0, 1, b, () => 2 ** 40 - 1); t.sit(1);
-    t.act(1, { t: 'bet', amt: 10 }, 0); t.act(1, { t: 'ready' }, 0); t.tick(0); t.tick(60_000); expect(b.chips.get(1)).toBe(990 + 810);
+    const b = new Purse([1], 20_000); const t = new Crash(1, 'crash', 0, 1, b, () => 2 ** 40 - 1); t.sit(1);
+    t.act(1, { t: 'bet', amt: 10_000 }, 0); t.act(1, { t: 'ready' }, 0); t.tick(0); t.tick(60_000); expect(b.chips.get(1)).toBe(10_000 + 810_000);
+  });
+  it('lets a bet fly as far as its size allows, and pays it there', () => {
+    const L: [number, number][] = [[5, 16], [495, 16], [500, 36], [4995, 36], [5000, 62], [9995, 62], [10_000, 81], [50_000, 81]];
+    for (const [amt, x] of L) for (const auto of [0, 80.5]) { const b = new Purse([1], 100_000); const t = new Crash(1, 'crash', 0, 1, b, () => 2 ** 40 - 1); t.sit(1); t.act(1, { t: 'bet', amt, auto }, 0); t.act(1, { t: 'ready' }, 0); for (let n = 0; n < 60_000 && (t.phase as string) !== 'show'; n += 60) t.tick(n); expect(b.chips.get(1), `${amt} ${auto}`).toBe(100_000 - amt + Math.floor(amt * (auto ? Math.min(auto, x) : x) + 1e-6)); }
+    const b = new Purse([1], 2_000_000), t = new Crash(1, 'crash', 0, 1, b, at(50)); t.sit(1); t.act(1, { t: 'bet', amt: 100 }, 0); t.act(1, { t: 'bet', amt: 400 }, 0); t.act(1, { t: 'ready' }, 0); t.tick(0); expect(() => t.act(1, { t: 'bet', amt: 5 }, 1)).toThrow('closed'); t.act(1, { t: 'cash' }, timeOf(40)); expect(b.chips.get(1)).toBe(2_000_000 - 500 + 500 * 36); // not above the end of its size, even when the click comes late
+    const c = new Crash(1, 'crash', 0, 1, b, at(50)); c.sit(1); expect(() => c.act(1, { t: 'bet', amt: 1_000_005 }, 0)).toThrow('bad_amount'); c.act(1, { t: 'bet', amt: 1_000_000 }, 0); expect(() => c.act(1, { t: 'bet', amt: 5 }, 0)).toThrow('max_fly');
   });
   it('takes the chips out when the player gets up in flight', () => {
     const b = new Purse([1]); const t = new Crash(1, 'crash', 0, null, b, at(50)); t.sit(1);

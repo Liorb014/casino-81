@@ -7,14 +7,19 @@ export const GAMES: Game[] = ['blackjack', 'poker', 'roulette', 'wheel', 'crash'
 export interface Pose { x: number; z: number; ry: number }
 
 /** Half the length (x) and half the depth (z) of the hall in the middle of the casino. */
-export const PLAZA_X = 20.625, PLAZA_Z = 11;
+export const PLAZA_X = 23.375, PLAZA_Z = 11;
+/** The lobby, between the wings of crash and slots: half its width, where the street is, half the width of its doors to the casino, and where the guards stand. */
+export const LOBBY_X = 4.05, LOBBY_Z = 21, DOOR_W = 1.45;
+export const GUARDS: Pose[] = [{ x: -1.95, z: PLAZA_Z + 1, ry: 0.1 }, { x: 1.95, z: PLAZA_Z + 1, ry: -0.1 }];
+/** Where a player comes in from the street. */
+export const entrance = (r = Math.random): Pose => ({ x: +((r() - 0.5) * 1.6).toFixed(2), z: +(18.6 + r() * 1.2).toFixed(2), ry: Math.PI });
 /** Half the width of each wing. */
 export const WING_HALF = 9;
 /** Radius around the middle of the plaza that nobody can walk into. */
 export const CENTER_R = 2.6;
 
 interface Wing { cx: number; cz: number; dx: number; dz: number; pitch: number; first: number; lateral: number; minTables: number }
-const WX = 10.3;
+const WX = 13.05;
 /** One wing per game: (cx, cz) is the middle of its opening, (dx, dz) where it leads. A wing gets longer when tables are added to it. */
 export const WINGS: Record<Game, Wing> = {
   blackjack: { cx: -WX, cz: -PLAZA_Z, dx: 0, dz: -1, pitch: 7, first: 4, lateral: 5.5, minTables: 4 },
@@ -111,8 +116,12 @@ export const DEALER: Record<Game, Pose> = {
 
 /** Can a character stand here? `places` is how many table places each wing has. */
 export function walkable(x: number, z: number, places: Record<Game, number>): boolean {
-  if (Math.hypot(x, z) < CENTER_R) return false;
+  if (Math.hypot(x, z) < CENTER_R || (Math.abs(x) < 2.9 && z < -PLAZA_Z + 1.3)) return false;
   if (Math.abs(x) < PLAZA_X - 0.6 && Math.abs(z) < PLAZA_Z - 0.6) return true;
+  if (z > PLAZA_Z - 0.7 && z < LOBBY_Z - 0.6 && Math.abs(x) < LOBBY_X - 0.5) {
+    if (z < PLAZA_Z + 0.45) return Math.abs(x) < DOOR_W - 0.35; const a = z - PLAZA_Z;
+    if (GUARDS.some((g) => Math.hypot(x - g.x, z - g.z) < 0.5)) return false; if (a > 1.8 && a < 6.9 && Math.abs(Math.abs(x) - 1.5) < 0.2) return false; return !(a > 2.4 && a < 7.2 && Math.abs(x) > 2.05);
+  }
   for (const g of GAMES) {
     const w = WINGS[g], { along, lat } = inWing(g, x, z);
     if (along > -0.7 && along < wingLength(g, places[g]) - 0.6 && Math.abs(lat) < WING_HALF - 0.5) {
@@ -127,7 +136,7 @@ export function walkable(x: number, z: number, places: Record<Game, number>): bo
 /** The way a character walks from where it is to a seat, along the aisles. */
 export function walkPath(from: Pose, game: Game, idx: number, seat: Pose): { x: number; z: number }[] {
   const tp = tablePose(game, idx), along = inWing(game, tp.x, tp.z).along, pts: { x: number; z: number }[] = [];
-  let same = false;
+  let same = false; if (from.z > PLAZA_Z - 0.7 && Math.abs(from.x) < LOBBY_X) { if (from.z > PLAZA_Z + 2.4 && Math.abs(from.x) > 1.3) pts.push({ x: from.x, z: PLAZA_Z + 7.5 }, { x: 0, z: PLAZA_Z + 7.2 }); pts.push({ x: 0, z: Math.min(from.z, PLAZA_Z + 1.3) }, { x: 0, z: PLAZA_Z - 2.2 }); }
   for (const g of GAMES) { // out of the wing the character is in, by its own aisle
     const a = inWing(g, from.x, from.z);
     if (a.along > 0 && Math.abs(a.lat) < WING_HALF) { pts.push(fromWing(g, a.along, 0)); if (g === game) same = true; else pts.push(fromWing(g, -2.5, 0)); }

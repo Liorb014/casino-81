@@ -46,3 +46,10 @@ With `DATABASE_URL` set, accounts live in Postgres. The tables are made on the f
 `render.yaml` describes the service. It needs `DATABASE_URL`. On Render's free plan the server sleeps after 15 minutes with nobody in, and the next visitor waits about a minute.
 
 On an iPhone: open the address in Safari, Share, Add to Home Screen. On Android: the APK from `android/build.sh`, or Install app in Chrome's menu.
+
+## What a character does
+`shared/emotes.ts` lists the emojis and gestures, and how long a cigarette, a cigar and a beer last. The menu opens with a long press on the player's own character or with the round button. Everything there is for show only and changes nothing in a game. Lines, smoking and alcohol can each be hidden in the settings.
+
+New players come in through the lobby (`src/three/lobby.ts`) and walk to the plaza by themselves until a finger takes over. Beards are parts of `public/people.bin`; the builds (thin, muscular, fat) are made in the browser by `shape()` in `src/three/people.ts`.
+
+In 81x on crash the size of the bet decides how far it can fly (`TIERS` in `shared/crash.ts`).
