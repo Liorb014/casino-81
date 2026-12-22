@@ -226,6 +226,17 @@ export class TableView {
     if (this.info.game === 'roulette') { const b = RBETS[spot]!; return [RL.gridX + b.u * RL.cell, RL.gridZ + b.v * RL.cellH]; }
     const a = (SYMBOLS.indexOf(spot as '1') - 3) * ARC.step; return [Math.sin(a) * ARC.betR, ARC.cz + Math.cos(a) * ARC.betR];
   }
+  /** Until when the player's own chips are put down by the dragged hand, and what to do once the table shows them. */
+  byHand = 0; onLaid: () => void = () => {};
+  /** A player puts chips down: they fly from their place, and the arm goes after them. */
+  private lay(pid: number, to: THREE.Vector3, amount: number) { if (pid === this.ctx.me() && performance.now() < this.byHand) { this.byHand = 0; this.ctx.person(pid)?.reach(to); return this.onLaid(); } this.ctx.chips.fly(this.purse(pid), to, amount); this.ctx.person(pid)?.reach(to); sound.chip(this.near()); }
+  /** The place in the room of what spotAt() found. */
+  spotPos(s: { seat?: number; spot?: string }): THREE.Vector3 {
+    const g = this.info.game, y = TOP_Y + 0.002; if (g === 'blackjack') { const own = this.msg?.seats[s.seat!] === this.ctx.me() || !this.msg?.s.spots[s.seat!], c = bjPoint(s.seat!, BJ.betR, own ? 0 : 0.165); return this.world(c.x, y, c.z); }
+    if (g === 'crash') { const a = (Math.max(0, this.msg?.seats.indexOf(this.ctx.me()) ?? 3) - 3) * ARC.step; return this.world(Math.sin(a) * ARC.betR, y, ARC.cz + Math.cos(a) * ARC.betR); }
+    if (g === 'slots') return this.world((s.seat! - (SL.n - 1) / 2) * SL.step, 0.94, 0.06);
+    const [x, z] = this.betPoint(s.spot!); return this.world(x, y, z);
+  }
   /** Where a player's chips come from and go back to. */
   private purse(pid: number) {
     const i = this.msg!.seats.indexOf(pid); if (i >= 0) { const s = SEATS[this.info.game][i]!; return this.world(s.x + Math.sin(s.ry) * 0.42, TOP_Y + 0.03, s.z + Math.cos(s.ry) * 0.42); }
@@ -251,7 +262,7 @@ export class TableView {
       const O = new Map<number, number>((old?.s.bets ?? []).map((b: any) => [b[0], b[1]]));
       for (const [p, amt, out, won] of m.s.bets as [number, number, number, number][]) {
         const i = m.seats.indexOf(p); if (i < 0) continue; const a = (i - 3) * ARC.step, x = Math.sin(a) * ARC.betR, z = ARC.cz + Math.cos(a) * ARC.betR;
-        const end = m.s.end !== null, pt = add(x, z, out ? won : end ? 0 : amt); if (old && amt > (O.get(p) ?? 0)) { this.ctx.chips.fly(this.purse(p), pt, amt - (O.get(p) ?? 0)); this.ctx.person(p)?.reach(pt); sound.chip(this.near()); }
+        const end = m.s.end !== null, pt = add(x, z, out ? won : end ? 0 : amt); if (old && amt > (O.get(p) ?? 0)) { this.lay(p, pt, amt - (O.get(p) ?? 0)); }
         const was = old?.s.bets.find((b: any) => b[0] === p); if (out && was && !was[2]) { this.ctx.chips.fly(this.world(0, 1.2, -0.9), pt, won); if (p === this.ctx.me()) sound.win(); else sound.chip(this.near()); this.ctx.person(p)?.cheer(); }
         tag('b' + p, out ? `${out.toFixed(2)}x  +${money(won - amt)}` : end ? `-${money(amt)}` : money(amt), x, y + 0.2, z, { color: out ? '#7dffb0' : end ? '#ff8a8a' : '#fff' });
       }
@@ -264,7 +275,7 @@ export class TableView {
         const ox = n ? Math.cos(n * 2.4) * (g === 'roulette' ? 0.042 : 0.075) : 0, oz = n ? Math.sin(n * 2.4) * (g === 'roulette' ? 0.042 : 0.075) : 0, lost = m.s.phase === 'show' && !this.won(spot, m.s.result);
         if (p === this.ctx.me()) mineTotal += amt;
         const was = O.get(p + '|' + spot) ?? 0, pt = add(x + ox, z + oz, lost ? 0 : amt);
-        if (old && old.s.round === m.s.round && amt > was) { this.ctx.chips.fly(this.purse(p), pt, amt - was); this.ctx.person(p)?.reach(pt); sound.chip(this.near()); }
+        if (old && old.s.round === m.s.round && amt > was) { this.lay(p, pt, amt - was); }
         if (lost && old?.s.phase === 'spin') this.ctx.chips.fly(pt, this.world(DEALER[g].x, TOP_Y, DEALER[g].z + 0.3), amt, 0.6, 0.6);
       }
       if (m.s.phase === 'show' && old?.s.phase === 'spin') for (const [p, stake, back] of m.s.wins as [number, number, number][]) { if (back > 0) this.ctx.chips.fly(this.world(DEALER[g].x, TOP_Y, DEALER[g].z + 0.3), this.purse(p), back, 0.8, 1.3); if (p === this.ctx.me()) back > stake ? sound.win() : sound.lose(); if (back > stake) this.ctx.person(p)?.cheer(); }
@@ -293,13 +304,13 @@ export class TableView {
         }
         // chips: the player's own in the circle, other people's beside it
         const o = s.hands.length > 1 ? off * 1.1 : 0, c = bjPoint(seat, BJ.betR, o), oh = old?.s.spots[seat]?.hands[hi], same = old && old.s.round === S.round, show = S.phase === 'show', lost = show && (h.res === 'lose' || h.res === 'bust');
-        const pt = add(c.x, c.z, lost ? 0 : h.bet); if (same && h.bet > (oh?.bet ?? 0)) { this.ctx.chips.fly(this.purse(s.p), pt, h.bet - (oh?.bet ?? 0)); this.ctx.person(s.p)?.reach(pt); sound.chip(this.near()); }
+        const pt = add(c.x, c.z, lost ? 0 : h.bet); if (same && h.bet > (oh?.bet ?? 0)) { this.lay(s.p, pt, h.bet - (oh?.bet ?? 0)); }
         const bank = this.world(0, TOP_Y + 0.05, -0.7), ended = show && old?.s.phase !== 'show', mult = { win: 2, blackjack: 2.5, push: 1 }[h.res as 'win'] ?? 0;
         if (ended && lost) this.ctx.chips.fly(pt, bank, h.bet, 0.6, 0.3); if (ended && mult > 1) this.ctx.chips.fly(bank, pt, h.bet * (mult - 1), 0.6, 0.5);
         tag(`b${seat}.${hi}`, money(h.bet), c.x, y + 0.1 + Math.min(0.12, h.bet / 9000), c.z);
         (h.backs as [number, number][]).forEach(([bp, amt], i) => {
           const side = i % 2 ? -1 : 1, far = Math.floor(i / 2), b = bjPoint(seat, BJ.betR + (far ? 0.02 * far : 0), side * (0.165 + far * 0.075) + o), w = oh?.backs.find((x: any) => x[0] === bp)?.[1] ?? 0, q = add(b.x, b.z, lost ? 0 : amt);
-          if (same && amt > w) { this.ctx.chips.fly(this.purse(bp), q, amt - w); this.ctx.person(bp)?.reach(q); sound.chip(this.near()); }
+          if (same && amt > w) { this.lay(bp, q, amt - w); }
           if (ended && lost) this.ctx.chips.fly(q, bank, amt, 0.6, 0.35); if (ended && mult > 1) this.ctx.chips.fly(bank, q, amt * (mult - 1), 0.6, 0.6);
           tag(`k${seat}.${i}`, `${this.ctx.name(bp)} ${money(amt)}`, b.x, y + 0.085, b.z, { h: 0.055, color: '#ffe7a8' });
         });
@@ -388,7 +399,7 @@ export class TableView {
     for (const l of this.lampParts) l.visible = !close;
     if (near) this.dealer.update(dt); this.dealer.setLod(d > 7.5);
     this.dealer.root.visible = d < 45;
-    if (this.sign) this.sign.visible = !close && d > 4.6 && d < 24;
+    if (this.sign) { this.sign.visible = !close && d < 24; const z = this.sign.material.map!.image as HTMLCanvasElement, h = 0.34 * Math.min(1, Math.max(0.4, d / 5)); this.sign.scale.set((h * z.width) / z.height, h, 1); } // near by it stays as big on the screen as from a little further
     for (const t of this.tags.values()) t.s.visible = d < 5 || close;
     for (const r of this.rings) { const on = r.userData['on'] as number; (r.material as THREE.MeshBasicMaterial).opacity = on === 2 ? 0.75 + Math.sin(now / 140) * 0.25 : on ? 0.4 + Math.sin(now / 300) * 0.2 : 0; }
     this.extra?.update(now, dt, near);

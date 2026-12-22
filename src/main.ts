@@ -1,7 +1,7 @@
 import '@fontsource-variable/rubik';
 import './style.css';
 import * as THREE from 'three';
-import { BJ, GAMES, PLAZA_Z, WINGS, type Game } from '../shared/layout.ts';
+import { BJ, GAMES, PLAZA_Z, SEATS, WINGS, type Game } from '../shared/layout.ts';
 import { BEARDS, BUILDS, COLORS, EXTRAS, HAIRS, HAIR_COLORS, OUTFITS, SKINS, randomLook, type Look } from '../shared/look.ts';
 import { rankOf } from '../shared/cards.ts';
 import { TIERS, capOf, MAX_X } from '../shared/crash.ts';
@@ -15,7 +15,7 @@ import { HAND_NAMES, category, score } from '../shared/poker.ts';
 import { SLOT_MAX, SLOT_PAYS } from '../shared/slots.ts';
 import { loadPeople } from './three/people.ts';
 import { CHIPS, chipName } from './three/pieces.ts';
-import { LAST, money, multiplier, type TableView } from './three/tables.ts';
+import { LAST, TOP_Y, money, multiplier, type TableView } from './three/tables.ts';
 import { FONT, GAME_COLOR, GAME_NAME } from './three/textures.ts';
 import type { Mode } from './three/view.ts';
 import { EMOJI, EMOTES, EMOTE_LIST, type Emote } from '../shared/emotes.ts';
@@ -44,10 +44,10 @@ let raiseTo = 0, raiseKey = '';
 
 // ---- the parts of the screen
 const top = el(`<div id="top"><div id="bal" class="glass" aria-live="polite"></div><div id="where"></div><button class="icon glass" id="pals" aria-label="${tr('חברים וקבוצות')}">${I.people}<i class="n" hidden></i></button><button class="icon glass" id="gear" aria-label="${tr('הגדרות')}">${I.gear}</button><button class="icon glass" id="menu" aria-label="${tr('תפריט')}">${I.menu}</button></div>`);
-const modes = el(`<div id="modes" class="glass" role="group" aria-label="${tr('מבט')}"><button data-m="eyes">${I.eye}${tr('עיניים')}</button><button data-m="close">${I.zoom}${tr('מקרוב')}</button><button data-m="float">${I.fly}${tr('ריחוף')}</button></div>`);
+const modes = el(`<div id="modes" class="glass" role="group" aria-label="${tr('מבט')}"><button data-m="eyes">${I.behind}${tr('מאחור')}</button><button data-m="close">${I.zoom}${tr('מקרוב')}</button><button data-m="float">${I.fly}${tr('ריחוף')}</button></div>`);
 const bottom = el('<div id="bottom"><div id="panel" class="glass"></div></div>'), panel = bottom.firstElementChild as HTMLElement;
 const seats = el('<div id="seats" hidden></div>');
-const lineBtn = el(`<div id="line"><button class="glass leave" data-f="leave">${I.exit}${tr('יציאה')}</button><button class="glass" data-f="puff">${I.puff}${tr('שאיפה')}</button><button class="glass" data-f="ash">${I.ash}${tr('לאפר')}</button><button class="btn go" data-f="join" hidden></button><button class="glass" data-f="sip">${I.beer}${tr('לגימה')}</button><button class="glass" data-f="menu" aria-label="${tr('מה הדמות עושה')}">${I.smile}</button></div>`), stick = el('<div id="stick"><i></i></div>'), knob = stick.firstElementChild as HTMLElement;
+const lineBtn = el(`<div id="line"><button class="glass leave" data-f="leave">${I.exit}${tr('יציאה')}</button><button class="glass" data-f="puff">${I.puff}${tr('שאיפה')}</button><button class="glass" data-f="ash">${I.ash}${tr('לאפר')}</button><button class="glass" data-f="sip">${I.beer}${tr('לגימה')}</button><button class="glass" data-f="menu" aria-label="${tr('מה הדמות עושה')}">${I.smile}</button></div>`), stick = el('<div id="stick"><i></i></div>'), knob = stick.firstElementChild as HTMLElement;
 const updown = el(`<div id="updown"><button class="icon glass" data-u="1" aria-label="${tr('למעלה')}">${I.up}</button><button class="icon glass" data-u="-1" aria-label="${tr('למטה')}">${I.down}</button></div>`);
 
 // ---- sign in
@@ -83,7 +83,7 @@ function demo() {
   [[4, 3, 1], [4.8, 3.6, -2.2], [-4.2, -3, 0.6], [-3.6, -3.9, -0.8], [5.5, -4.6, 2], [-6, 4, 1.4]].forEach(([x, z, ry], i) => p(i, { x, z, ry })); [[-1, 1], [-1, 3], [-2, 2], [-5, 1], [-5, 3], [-7, 3], [-9, 2], [-10, 4]].forEach(([t, seat], i) => p(20 + i, { table: t, seat }));
 }
 function enter() {
-  login?.remove(); login = null; signedIn = true; seenMe = false; W.crowd.clear(); W.view.drift = false; W.view.mode = 'eyes'; W.view.yaw = Math.PI; W.view.pitch = -0.02; W.view.intro = 0; W.view.blend(); ui.replaceChildren(stick, updown, bottom, lineBtn, seats, top, modes, social.pill, toast); net.start();
+  login?.remove(); login = null; signedIn = true; seenMe = false; W.crowd.clear(); W.view.drift = false; W.view.mode = 'eyes'; W.view.yaw = Math.PI; W.view.pitch = -0.02; W.view.intro = 0; W.view.blend(); besideKey = ''; joinBtn.hidden = true; ui.replaceChildren(joinBtn, stick, updown, bottom, lineBtn, seats, top, modes, social.pill, toast); net.start();
 }
 
 // ---- messages from the server
@@ -209,9 +209,30 @@ function paint() {
 function potBet(S: any, f: number) { const { call, min, max } = S.can; return Math.max(min, Math.min(max, Math.round((S.cur + (S.pot + call) * f) / 5) * 5)); }
 const raiseText = (first: boolean) => { const S = mine()?.msg?.s; return S?.can?.max === raiseTo ? `${tr('הכול')} ${money(raiseTo)}` : first ? tr('להמר {0}', money(raiseTo)) : tr('להעלות ל-{0}', money(raiseTo)); };
 let sliding = false;
+// ---- a chip can also be dragged from the row onto the table
+let drag: { id: number; x: number; y: number; v: number; on: boolean; spot: { seat?: number; spot?: string } | null } | null = null;
+/** What the chip in the hand is over. It is held a little above the finger, so that the finger doesn't cover it. */
+function dragTo(x: number, y: number) {
+  const t = mine(), h = W.hand; if (!drag || !t || !h) return; ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - ((y - 46) / innerHeight) * 2), W.view.cam);
+  const hit = ray.intersectObject(t.hit, false)[0]; let p = hit?.point; if (!p) { const o = ray.ray.origin, d = ray.ray.direction, far = Math.hypot(t.pose.x - o.x, o.y - TOP_Y, t.pose.z - o.z) + 0.8, k = d.y < -0.05 ? (TOP_Y - o.y) / d.y : 99; p = ray.ray.at(Math.min(k, far), new THREE.Vector3()); if (p.y < TOP_Y) p.y = TOP_Y; }
+  const s = hit ? t.spotAt(hit.point) : null, S = t.msg?.s, seat = me()!.pub.seat, g = t.info.game; drag.spot = s && S && (g === 'slots' ? s.seat === seat && S.m[seat]?.back !== null : S.phase === 'bet' && (g !== 'blackjack' || s.seat === seat || !!S.spots[s.seat!])) ? s : null; h.move(p, drag.spot ? t.spotPos(drag.spot) : null, W.view.cam);
+}
+panel.addEventListener('pointerdown', (e) => { const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-chip]'); if (!b || b.disabled || drag) return; drag = { id: e.pointerId, x: e.clientX, y: e.clientY, v: Number(b.dataset['chip']), on: false, spot: null }; });
+addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.on) { if (dy > -10 || Math.abs(dx) > -dy * 1.6) return; drag.on = sliding = true; chip = drag.v; panel.setPointerCapture(e.pointerId); W.view.self = 0; W.view.cine = false; if (W.view.mode !== 'close') setMode('close'); W.grab(drag.v); sound.tap(); panel.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', (c as HTMLElement).dataset['chip'] === String(chip))); }
+  dragAt = [e.clientX, e.clientY]; dragTo(e.clientX, e.clientY);
+});
+const dropChip = (e: PointerEvent, ok: boolean) => {
+  if (!drag || e.pointerId !== drag.id) return; const d = drag; drag = null; if (!d.on) return; sliding = false; draw(); stopTap = performance.now(); const t = mine(), h = W.hand; if (!h) return; const s = ok ? d.spot : null; h.drop(s && t ? t.spotPos(s) : null); if (!s || !t) return;
+  h.onDown = () => { sound.chip(true); if (settings.vibrate) navigator.vibrate?.(12); }; t.onLaid = () => h.taken(); t.byHand = performance.now() + 2500; const g = t.info.game;
+  if (g === 'slots') { spin(); h.taken(); } else act(g === 'blackjack' ? { t: 'bet', seat: s.seat, amt: d.v } : g === 'crash' ? { t: 'bet', amt: d.v, auto: Number(autoX) || 0 } : { t: 'bet', spot: s.spot, amt: d.v });
+};
+let stopTap = 0, dragAt = [0, 0];
+addEventListener('pointerup', (e) => dropChip(e, true)); addEventListener('pointercancel', (e) => dropChip(e, false)); panel.addEventListener('click', (e) => { if (performance.now() - stopTap < 350) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
 function setRaise(v: number) { const c = mine()?.msg?.s.can; if (!c) return; raiseTo = v >= c.max ? c.max : Math.max(c.min, Math.min(c.max, Math.round(v / (c.max > 1500 ? 25 : 5)) * (c.max > 1500 ? 25 : 5))); const b = panel.querySelector<HTMLElement>('[data-raise]'); if (b) b.textContent = raiseText(!!b.dataset['first']); }
 panel.addEventListener('input', (e) => { const i = e.target as HTMLInputElement; if (i.id === 'raise') { sliding = true; setRaise(Number(i.value)); } });
-panel.addEventListener('pointerup', () => { if (sliding) { sliding = false; draw(); } }); panel.addEventListener('pointercancel', () => { sliding = false; });
+panel.addEventListener('pointerup', () => { if (sliding && !drag) { sliding = false; draw(); } }); panel.addEventListener('pointercancel', () => { sliding = false; });
 const spin = () => { const b = Math.min(chip, SLOT_MAX); if (chips >= b) act({ t: 'spin', amt: b }); };
 function placeOwn() { const b = me(); if (b) act({ t: 'bet', seat: b.pub.seat, amt: chip }); }
 panel.addEventListener('click', (e) => {
@@ -233,13 +254,15 @@ panel.addEventListener('change', (e) => { const i = e.target as HTMLInputElement
 function setMode(m: Mode) { if (m === 'close' && !mine()) return; const g = mine()?.info.game; W.view.seatPitch = g === 'wheel' ? 0.04 : g === 'crash' ? 0.12 : g === 'slots' ? -0.1 : -0.4; W.view.setMode(m, me()); net.send({ t: 'mode', mode: m }); draw(); }
 modes.addEventListener('click', (e) => { const m = (e.target as HTMLElement).closest('button')?.dataset['m'] as Mode | undefined; if (m) { wake(); setMode(m); } });
 top.querySelector('#pals')!.addEventListener('click', () => { wake(); social.main(); }); top.querySelector('#gear')!.addEventListener('click', () => { wake(); settingsSheet(); });
-lineBtn.addEventListener('click', (e) => { const f = (e.target as HTMLElement).closest<HTMLElement>('button')?.dataset['f']; if (!f) return; wake(); if (f === 'menu') actSheet(); else if (f === 'leave') leaveSheet(); else if (f === 'join') { const n = W.tables.get(beside); if (n) n.info.free ? go({ table: n.info.id }) : tableSheet(n); } else net.send({ t: f }); });
+lineBtn.addEventListener('click', (e) => { const f = (e.target as HTMLElement).closest<HTMLElement>('button')?.dataset['f']; if (!f) return; wake(); if (f === 'menu') actSheet(); else if (f === 'leave') leaveSheet();  else net.send({ t: f }); });
 /** The table the player has come up to, walking or floating: one tap joins it. */
 let beside = 0, besideKey = '';
+const joinBtn = el<HTMLButtonElement>('<button id="join" hidden></button>'); joinBtn.addEventListener('click', () => { wake(); const n = W.tables.get(beside); if (n) n.info.free ? go({ table: n.info.id }) : tableSheet(n); });
 function lookAround() {
   const b = me(), c = W.view.cam, fl = W.view.mode === 'float', at = mine(); let best: TableView | undefined, bd = fl ? 5.2 : 3.9;
-  if (b && !W.view.mirror && (fl || (!at && !b.path.length))) { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(c.quaternion).setY(0).normalize(); for (const t of W.tables.values()) { const i = t.info, dx = t.pose.x - c.position.x, dz = t.pose.z - c.position.z, d = Math.hypot(dx, dz); if (t === at || (i.solo && i.solo !== W.me) || d > bd || (d > 1.2 && (dx * f.x + dz * f.z) / d < 0.45)) continue; best = t; bd = d; } }
-  const i = best?.info, k = i ? i.id + ':' + i.free : ''; beside = i?.id ?? 0; if (k === besideKey) return; besideKey = k; const x = lineBtn.querySelector<HTMLElement>('[data-f=join]')!; x.hidden = !i; if (i) x.innerHTML = `<span><b>${tr(i.free ? 'להצטרף' : i.game === 'blackjack' ? 'לעמוד ולהמר על אחרים' : 'אין כיסא פנוי')}</b><small>${GAME_NAME[i.game]} · ${tableName(i.game, i.idx + 1)}</small></span>`;
+  if (b && !W.view.mirror && (fl || (!at && !b.path.length))) { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(c.quaternion).setY(0).normalize(); for (const t of W.tables.values()) { const i = t.info, o = fl ? c.position : b.p.root.position, dx = t.pose.x - o.x, dz = t.pose.z - o.z, d = Math.hypot(dx, dz); if (t === at || (i.solo && i.solo !== W.me) || d > bd || (d > 1.2 && (dx * f.x + dz * f.z) / d < 0.45)) continue; best = t; bd = d; } }
+  const i = best?.info, k = i ? [i.id, i.free, i.people].join() : ''; beside = i?.id ?? 0; if (k === besideKey) return; besideKey = k; joinBtn.hidden = !i; if (!i) return;
+  joinBtn.style.setProperty('--g', GAME_COLOR[i.game]); joinBtn.innerHTML = `<b>${tr(i.free ? 'להצטרף' : i.game === 'blackjack' ? 'לעמוד ולהמר על אחרים' : 'אין כיסא פנוי')}</b><span>${GAME_NAME[i.game]} · ${tableName(i.game, i.idx + 1)}</span><span>${i.solo ? tr('פרטי') : tr('{0}/{1} שחקנים', i.people, SEATS[i.game].length)}</span>`;
 }
 /** Out of the game, or straight to another one. With chips on the table it says first what happens to them. */
 function leaveSheet() {
@@ -261,7 +284,7 @@ function actSheet() {
 }
 /** The player's own emoji isn't in front of their own eyes, so it also rises on the screen; for a gesture the camera turns to the character. */
 function mineFx(e: string) {
-  if (Object.hasOwn(EMOTES, e)) return W.view.showMe(EMOTES[e as Emote] + 0.5); if (W.view.mode === 'float' || W.view.facing) return;
+  if (Object.hasOwn(EMOTES, e)) return W.view.showMe(EMOTES[e as Emote] + 0.5); if (W.view.mode === 'float' || W.view.facing || W.view.third) return;
   const x = el(`<div class="rise">${e}</div>`); x.style.bottom = lineBtn.style.bottom; x.style.setProperty('--dx', Math.round(Math.random() * 60 - 30) + 'px'); ui.append(x); setTimeout(() => x.remove(), 2600);
 }
 top.querySelector('#menu')!.addEventListener('click', () => { wake(); menuSheet(); });
@@ -292,13 +315,13 @@ function settingsSheet() {
   s.addEventListener('change', (e) => { const i = e.target as HTMLInputElement, k = i.dataset['b'] as keyof Settings | undefined; if (!k) return; save(k, i.checked as never); if (k === 'lines' && !i.checked) for (const b of W.crowd.all.values()) b.p.stopLine(); if (k === 'drink' && !i.checked) for (const b of W.crowd.all.values()) b.p.endDrink(); if (k === 'smoke' && !i.checked) for (const b of W.crowd.all.values()) b.p.endSmoke(); draw(); });
 }
 const RULES: [string, string][] = en ? [
-  ['Chips', 'belong to the game only and have no value in money. When you run out, you get more for free.'], ['Views', '"Eyes" is what your character sees, "Close" moves up to the game, and "Float" frees your eyes to tour the casino while your character stays put.'],
+  ['Chips', 'belong to the game only and have no value in money. When you run out, you get more for free.'], ['Views', '"Behind" shows your character, and dragging turns the camera around it. Pinch all the way in to look through its eyes. "Close" moves up to the game, and "Float" frees your eyes to tour the casino while your character stays put.'],
   ['Blackjack', "get close to 21 without going over. Blackjack pays 3 to 2, and the dealer stands on 17. Only you can see your cards. You can also put chips on the hand of another player who has already bet, without seeing that hand's cards: you win or lose together. When they double, your bet doesn't grow, and when they split, it stays on the first hand."],
   ['Poker', "Texas Hold'em without a limit, blinds 25 and 50. Each player gets two cards that only they can see, and five shared cards are opened. The best five cards out of seven take the pot. Alone, you play against the dealer, who sees only their own cards."],
   ['Roulette', 'tap a number, a line between numbers or a corner. One zero. A number pays 35 to 1.'], ['Wheel of Fortune', '54 stops. Each symbol pays its own number, and the star and the crown pay 40 to 1.'], ['81x on crash', 'the multiplier climbs from 1.00. Get out before the crash and you get your bet times the multiplier. How far a bet can fly depends on its size: 16x from 5 chips, 36x from 500, 62x from 5,000 and 81x from 10,000. There it is paid by itself.'],
   ['Slot Machine', `three of a kind on the middle line win: 81 pays ${SLOT_PAYS.logo}, seven ${SLOT_PAYS.seven}, BAR ${SLOT_PAYS.bar}, bell ${SLOT_PAYS.bell}, lemon ${SLOT_PAYS.lemon}, cherry ${SLOT_PAYS.cherry} times the bet. Two cherries give the bet back.`],
 ] : [
-  ["הצ'יפים", 'הם של המשחק בלבד ואין להם ערך בכסף. כשנגמרים, מקבלים עוד בחינם.'], ['מבטים', '"עיניים" הוא המבט של הדמות, "מקרוב" מתקרב למשחק, ו"ריחוף" משחרר את העיניים לסיור בקזינו בזמן שהדמות נשארת במקום.'],
+  ["הצ'יפים", 'הם של המשחק בלבד ואין להם ערך בכסף. כשנגמרים, מקבלים עוד בחינם.'], ['מבטים', '"מאחור" מראה את הדמות שלכם, וגרירה באצבע מסובבת את המצלמה סביבה. צביטה לקירוב עד הסוף עוברת למבט מהעיניים. "מקרוב" מתקרב למשחק, ו"ריחוף" משחרר את העיניים לסיור בקזינו בזמן שהדמות נשארת במקום.'],
   ["בלאק ג'ק", "מתקרבים ל-21 בלי לעבור. בלאק ג'ק משלם 3 ל-2, והדילר עוצר ב-17. רק אתם רואים את הקלפים שלכם. אפשר לשים צ'יפים גם על יד של שחקן אחר שכבר הימר, בלי לראות את הקלפים שלה: זוכים או מפסידים יחד איתו. בהכפלה ההימור שלכם לא גדל, ובפיצול הוא נשאר על היד הראשונה."],
   ['פוקר', 'טקסס הולדם בלי הגבלה, עם הימורי פתיחה של 25 ו-50. כל שחקן מקבל שני קלפים שרק הוא רואה, ונפתחים חמישה קלפים משותפים. חמשת הקלפים הטובים מתוך שבעה לוקחים את הקופה. לבד משחקים מול הדילר, שרואה רק את הקלפים שלו.'],
   ['רולטה', 'לחיצה על מספר, על קו בין מספרים או על פינה. אפס אחד. מספר משלם 35 ל-1.'], ['גלגל המזל', '54 משבצות. כל סמל משלם פי המספר שלו, והכוכב והכתר משלמים 40 ל-1.'], ['81x on crash', "המכפיל עולה מ-1.00. יוצאים לפני ההתרסקות ומקבלים את ההימור כפול המכפיל. גודל ההימור קובע עד לאן אפשר להגיע: 16x מ-5 צ'יפים, 36x מ-500, 62x מ-5,000 ו-81x מ-10,000. שם ההימור משולם לבד."],
@@ -309,7 +332,7 @@ const NAMES = { build: ['רגיל', 'רזה', 'חטוב', 'שמן'], beard: ['ל
 function lookSheet(first: boolean) {
   const b = me(); if (!b) return; const L: Look = { ...b.pub.look }, rows: [keyof Look, string, number][] = [['body', 'דמות', 2], ['build', 'מבנה גוף', BUILDS], ['skin', 'גוון עור', SKINS.length], ['hair', 'שיער', HAIRS], ['hairColor', 'צבע שיער', HAIR_COLORS.length], ['beard', 'זקן ושפם', BEARDS], ['outfit', 'בגדים', OUTFITS], ['color', 'צבע בגדים', COLORS.length], ['extra', 'תוספת', EXTRAS]];
   const val = (k: keyof Look) => (k === 'skin' ? `<i class="sw" style="background:${SKINS[L.skin]}"></i>` : k === 'hairColor' ? `<i class="sw" style="background:${HAIR_COLORS[L.hairColor]}"></i>` : k === 'color' ? `<i class="sw" style="background:${COLORS[L.color]}"></i>` : tr(k === 'outfit' && L.outfit === 3 && L.body ? 'שמלה' : NAMES[k as 'hair'][L[k]]!)), [pv, nx] = en ? ['‹', '›'] : ['›', '‹'];
-  const hide = [bottom, stick, modes, lineBtn, seats, social.pill];
+  const hide = [bottom, stick, modes, joinBtn, lineBtn, seats, social.pill];
   const s = sheet(tr(first ? 'איך תיראו בקזינו?' : 'הדמות שלי'), rows.map(([k, n]) => `<div class="pick" data-p="${k}"><span>${tr(n)}</span><button class="btn" data-k="${k}" data-d="-1" aria-label="${tr(n)}, ${tr('הקודם')}">${pv}</button><b data-v="${k}">${val(k)}</b><button class="btn" data-k="${k}" data-d="1" aria-label="${tr(n)}, ${tr('הבא')}">${nx}</button></div>`).join('') + `<div class="row stay"><button class="btn" data-rnd>🎲 ${tr('רנדומלי')}</button><button class="btn go" data-ok>${tr(first ? 'להיכנס לקזינו' : 'שמירה')}</button></div>`, (d) => {
     if ('ok' in d) { net.send({ t: 'look_as', look: L }); closeSheet(); return; } if ('rnd' in d) Object.assign(L, randomLook()); else { const k = d['k'] as keyof Look, n = rows.find((r) => r[0] === k)![2]; (L as any)[k] = (L[k] + Number(d['d']) + n) % n; } manly(); b.p.setLook({ ...L }); s.querySelectorAll<HTMLElement>('[data-v]').forEach((x) => (x.innerHTML = val(x.dataset['v'] as keyof Look)));
   }, () => { W.view.mirror = false; W.view.pad.side = 0; for (const x of hide) x.style.visibility = ''; W.view.blend(); const now = me(); if (now) now.p.setLook(now.pub.look); if (first) walkIn(); draw(); }, { dim: false, cls: 'look' });
@@ -330,7 +353,7 @@ gl.addEventListener('pointerup', lift); gl.addEventListener('pointercancel', lif
 const ray = new THREE.Raycaster();
 /** A long press on the player's own character opens what it can do. Through its own eyes, or close to the table, there is nothing else to press on, so anywhere will do. */
 function hold(id: number) {
-  const p = P.get(id), b = me(); if (!p || !p.t || P.size !== 1 || !b) return; const other = personAt(p.x, p.y, 99, false); if (W.view.mode === 'float' ? personAt(p.x, p.y, 99, true) !== W.me : other && W.view.mode === 'eyes') return;
+  const p = P.get(id), b = me(); if (!p || !p.t || P.size !== 1 || !b) return; const other = personAt(p.x, p.y, 99, false); if (W.view.mode === 'float' || W.view.third ? personAt(p.x, p.y, 99, true) !== W.me : other && W.view.mode === 'eyes') return;
   p.t = 0; if (settings.vibrate) navigator.vibrate?.(25); actSheet();
 }
 function personAt(x: number, y: number, far: number, own: boolean) {
@@ -358,8 +381,8 @@ function keysNow() { const k = (...c: string[]) => (c.some((x) => keys.has(x)) ?
 let last = 0, sentAt = 0, focusAt = 0, sent = [0, 0, 0], lookSent = 0;
 function loop(now: number) {
   requestAnimationFrame(loop); const dt = Math.min(0.1, (now - last) / 1000 || 0.016); last = now; W.update(dt, now); muffle(W.view.cam.position.z > PLAZA_Z ? 0.12 + W.lobby.open * 0.88 : 1);
-  if (!signedIn) return; const t = mine(), b = me(), c = W.view.cam.position;
-  if (now - focusAt > 400) { focusAt = now; lookAround(); net.send({ t: 'focus', x: +c.x.toFixed(1), z: +c.z.toFixed(1) }); if (t && W.view.mode === 'eyes' && Math.abs(W.view.yaw - lookSent) > 0.12) { lookSent = W.view.yaw; net.send({ t: 'look', ry: +lookSent.toFixed(2) }); } }
+  if (!signedIn) return; if (drag?.on) dragTo(dragAt[0]!, dragAt[1]!); const t = mine(), b = me(), c = W.view.cam.position;
+  if (now - focusAt > 400) { focusAt = now; lookAround(); net.send({ t: 'focus', x: +c.x.toFixed(1), z: +c.z.toFixed(1) }); if (t && W.view.mode === 'eyes' && !W.view.third && Math.abs(W.view.yaw - lookSent) > 0.12) { lookSent = W.view.yaw; net.send({ t: 'look', ry: +lookSent.toFixed(2) }); } }
   if (t) {
     const e = panel.querySelector<HTMLElement>('[data-time]'); if (e) { const s = Math.ceil(t.left(now) / 1000), S = t.msg?.s; e.textContent = String(s); e.classList.toggle('hot', s <= 5 && (S?.phase === 'bet' || S?.phase === 'play' || !!S?.can)); }
     const m = t.info.game === 'crash' ? panel.querySelector<HTMLElement>('[data-mult]') : null; if (m) { const x = multiplier(t, now); m.textContent = x.toFixed(2) + 'x'; const k = panel.querySelector<HTMLElement>('[data-cash]'), bet = t.msg?.s.bets.find((q: any) => q[0] === W.me); if (k && bet) k.textContent = tr('לצאת עם {0}', money(Math.floor(bet[1] * Math.min(x, capOf(bet[1]))))); }

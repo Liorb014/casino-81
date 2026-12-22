@@ -28,6 +28,11 @@ export class View {
   showMe(s: number) { if (this.mode === 'float') return; this.self = s; this.blend(); }
   get facing() { return this.self > 0 && this.mode !== 'float'; }
   moving = false; seatPitch = -0.4;
+  /** How far behind the character the camera is; brought all the way in, it looks through the eyes. */
+  orbit = 2.7;
+  /** The player sees the character from outside, and can turn around it. */
+  get third() { return this.mode === 'eyes' && this.orbit > 0.55 && !this.mirror && !this.drift; }
+  private turn = 0;
   /** While choosing how the character looks, the camera stands in front of it. */
   mirror = false;
   /** Coming in from the street: the character walks through the lobby by itself until a finger takes over. `door` is how far the doors are open. */
@@ -53,7 +58,7 @@ export class View {
   zoom(f: number) {
     if (this.mode === 'close') this.pan.z = THREE.MathUtils.clamp(this.pan.z * f, 0.45, 1.5);
     else if (this.mode === 'float') { const d = new THREE.Vector3(0, 0, -1).applyQuaternion(this.cam.quaternion).multiplyScalar((1 - f) * 5); this.fly.add(d); this.clampFly(); }
-    else this.fov = THREE.MathUtils.clamp(this.fov * f, 36, 78);
+    else { const was = this.third; if (was || f > 1) this.orbit = THREE.MathUtils.clamp((was ? this.orbit : this.fov >= 66 ? 0.56 : 0.3) * f, 0.3, 4.6); if (!this.third && !was) this.fov = THREE.MathUtils.clamp(this.fov * f, 36, 66); if (was !== this.third) this.blend(); }
   }
   private inside(x: number, z: number) {
     if (Math.abs(x) < PLAZA_X - 0.4 && Math.abs(z) < PLAZA_Z - 0.4) return PLAZA_H - 0.6;
@@ -111,6 +116,13 @@ export class View {
     return 50;
   }
 
+  /** Behind the character, or wherever around it the finger has turned the camera to. It never goes through a wall. */
+  private behind(me: Body, dt: number) {
+    const r = me.p.root.position, sit = me.p.pose === 'sit', cp = THREE.MathUtils.clamp(this.pitch - (sit ? 0.12 : 0.2), -1.3, 0.35), at = new THREE.Vector3(r.x, (sit ? 1.36 : 1.62), r.z), dir = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(cp), Math.sin(cp), Math.cos(this.yaw) * Math.cos(cp)); let d = this.orbit * (sit ? 0.9 : 1);
+    for (; d > 0.7; d -= 0.12) { const x = at.x - dir.x * d, z = at.z - dir.z * d, h = this.inside(x, z); if (h && at.y - dir.y * d < h) break; }
+    this.turn = this.turn ? (d < this.turn ? d : this.turn + (d - this.turn) * Math.min(1, dt * 4)) : d; this.pos.copy(at).addScaledVector(dir, -this.turn); if (this.pos.y < 0.3) this.pos.y = 0.3; this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(at); this.q.copy(this.want.quaternion); this.eyeY = sit ? 1.5 : 1.68;
+    me.p.headYaw = 0; me.p.headPitch = 0; return 62;
+  }
   update(dt: number, me: Body | undefined, table: TableView | undefined, walkTo: (x: number, z: number, ry: number) => void) {
     let fov = this.fov; const e = new THREE.Euler(0, 0, 0, 'YXZ'); this.moving = false;
     if (this.drift) { this.dt += dt; const a = this.dt * 0.22; this.pos.set(Math.sin(a) * 0.7, 1.75 + Math.sin(a * 0.7) * 0.12, PLAZA_Z + 5.9 - Math.cos(a * 0.6) * 0.5); this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(0, 2.05, PLAZA_Z); this.q.copy(this.want.quaternion); fov = this.cam.aspect < 1 ? 62 : 56; }
@@ -145,9 +157,11 @@ export class View {
           const v = 5.4 * dt * Math.min(1, l), a = Math.atan2(s.x, s.y), dx = Math.sin(this.yaw - a) * v, dz = Math.cos(this.yaw - a) * v, x = r.position.x, z = r.position.z;
           if (walkable(x + dx, z + dz, this.places)) { r.position.x += dx; r.position.z += dz; } else if (walkable(x + dx, z, this.places)) r.position.x += dx; else if (walkable(x, z + dz, this.places)) r.position.z += dz;
           me.tx = r.position.x; me.tz = r.position.z; this.moving = true;
+          if (this.third) { r.rotation.y += (((this.yaw - a - r.rotation.y + Math.PI * 5) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 11); this.yaw -= s.x * dt * 1.1; } // it faces where it goes, and the camera comes round after it
         }
-        if (!me.p.lining) { r.rotation.y = this.yaw; me.try = this.yaw; } walkTo(r.position.x, r.position.z, this.yaw);
+        if (!me.p.lining) { if (!this.third) r.rotation.y = this.yaw; me.try = r.rotation.y; } walkTo(r.position.x, r.position.z, r.rotation.y);
       } else if (walkingIn) this.yaw += (((r.rotation.y - this.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 5);
+      if (this.third) fov = this.behind(me, dt); else {
       const eye = me.p.eyePoint(new THREE.Vector3()), sit = me.p.pose === 'sit'; this.eyeY += ((sit ? 1.5 : 1.68) - this.eyeY) * Math.min(1, dt * 5); this.bob += dt;
       const f = sit ? 0.12 : 0.09; this.pos.set(r.position.x + Math.sin(r.rotation.y) * f, this.eyeY + (this.moving || walkingIn ? Math.sin(this.bob * 9) * 0.014 : Math.sin(this.bob * 1.5) * 0.003), r.position.z + Math.cos(r.rotation.y) * f);
       this.q.setFromEuler(e.set(this.pitch, this.yaw + Math.PI, 0));
@@ -155,6 +169,7 @@ export class View {
         const k = Math.min(1, ln.k * 1.0), look = Math.min(1, ln.k * 3.2), at = r.localToWorld(new THREE.Vector3(ln.x * (ln.t > 3 ? 1 : 0), ln.spot.y, ln.spot.z + 0.02)); if (k > 0.01) { this.pos.lerp(eye, k); this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(at); this.q.slerp(this.want.quaternion, look); } if (ln.back) this.q.multiply(this.want.quaternion.setFromAxisAngle(this.want.up.set(1, 0, 0), ln.back * 0.4));
       }
       me.p.headYaw = me.pub.table ? THREE.MathUtils.clamp(((this.yaw - me.try + Math.PI * 3) % (Math.PI * 2)) - Math.PI, -1.2, 1.2) : 0; me.p.headPitch = -this.pitch * 0.6;
+      }
     }
     const c = this.cam;
     if (this.k < 1) { this.k = Math.min(1, this.k + dt / 0.75); const s = this.k * this.k * (3 - 2 * this.k); c.position.lerpVectors(this.p0, this.pos, s); c.quaternion.slerpQuaternions(this.q0, this.q, s); c.fov = this.f0 + (fov - this.f0) * s; }
@@ -166,6 +181,6 @@ export class View {
     const lift = this.mode === 'close' && this.cine && me?.p.line && me.p.line.t < 8.8 ? this.pad.bottom * 0.5 : this.facing ? this.pad.bottom * 0.4 : this.mode === 'close' || this.drift ? 0 : this.mirror ? 0 : this.pad.bottom * 0.42; this.lift += (lift - this.lift) * Math.min(1, dt * 6); this.slide += ((this.mirror ? this.pad.side : 0) - this.slide) * Math.min(1, dt * 6);
     const vw = innerWidth, vh = innerHeight; c.setViewOffset(vw, vh, Math.round(this.slide * vw), Math.round(this.lift * vh), vw, vh);
     c.updateProjectionMatrix(); c.updateMatrixWorld();
-    me?.p.hideHead(this.mode === 'eyes' && !this.mirror && !this.facing && this.k > 0.6);
+    me?.p.hideHead(this.mode === 'eyes' && !this.third && !this.mirror && !this.facing && this.k > 0.6);
   }
 }

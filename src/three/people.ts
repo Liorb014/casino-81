@@ -225,6 +225,14 @@ ${VEINS}`)
   }
   endSmoke() { if (this.smoke && this.smoke.end < 0) this.smoke.end = 0; }
   private holdSmoke() { const s = this.smoke!; this.root.add(s.root); s.stick.position.copy(REST_L).multiplyScalar(HOLD.f); s.stick.position.z += HOLD.s; s.stick.quaternion.setFromUnitVectors(v1.set(0, 1, 0), v2.copy(PALM_L).negate()); this.bones[B_HAND_L]!.add(s.stick); }
+  /** The right arm alone, in this player's sleeve. In its own space +x runs along the fingers, +y out of the palm, and the fingertips are at 0. */
+  armMesh() {
+    const g = geometry(this.look, 0), P = g.attributes['position']!.array as Float32Array, B = g.attributes['skinIndex']!.array as Uint8Array, W = g.attributes['skinWeight']!.array as Uint8Array, I = g.index!.array, R = meta.rest[this.look.body ? 'f' : 'm'], o = new THREE.Vector3().fromArray(R[B_HAND_R]!).addScaledVector(REST_R, 0.142).addScaledVector(PALM_R, 0.022), zz = new THREE.Vector3().crossVectors(REST_R, PALM_R), own = (i: number) => { let w = 0; for (let j = 0; j < 4; j++) { const b = B[i * 4 + j]!; if (b === B_ARM_R || b === B_FORE_R || b === B_HAND_R) w += W[i * 4 + j]!; } return w > 128; };
+    const idx: number[] = []; for (let i = 0; i < I.length; i += 3) if (own(I[i]!) && own(I[i + 1]!) && own(I[i + 2]!)) idx.push(I[i]!, I[i + 1]!, I[i + 2]!);
+    const map = new Map<number, number>(), pos: number[] = [], nor: number[] = [], reg: number[] = [], N = g.attributes['normal']!, G = g.attributes['reg']!, out: number[] = [];
+    for (const i of idx) { let k = map.get(i); if (k === undefined) { k = map.size; map.set(i, k); v1.set(P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!).sub(o); const far = v1.dot(REST_R); pos.push(far < -0.36 ? -0.36 + (far + 0.36) * 3 : far, v1.dot(PALM_R), v1.dot(zz)); /* the sleeve goes on out of the picture */ v1.set(N.getX(i), N.getY(i), N.getZ(i)); nor.push(v1.dot(REST_R), v1.dot(PALM_R), v1.dot(zz)); reg.push(G.getX(i)); } out.push(k); }
+    const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); q.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); q.setAttribute('reg', new THREE.Float32BufferAttribute(reg, 1)); q.setIndex(out); const m = new THREE.Mesh(q, this.mat); m.frustumCulled = false; return m;
+  }
   /** A gesture. `beat` is called at each clap or knock. */
   emote(e: Emote, beat: (n: number) => void = () => {}) { if (e === 'cheer') return this.cheer(); this.em = e; this.emT = 0; this.emN = 0; this.onEm = beat; }
   private inRoot(x: number, y: number, z: number, out: THREE.Vector3) { const h = this.bones[B_HEAD]!; h.updateWorldMatrix(true, false); return this.root.worldToLocal(out.set(x, y, z).applyMatrix4(h.matrixWorld)); }
