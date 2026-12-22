@@ -66,12 +66,12 @@ export class Crowd {
       if (!(isMe && !b.pub.table && !b.path.length)) r.rotation.y += wrap(face - r.rotation.y) * Math.min(1, dt * 9);
       if (b.pub.table && !b.path.length && !isMe) b.p.headYaw = THREE.MathUtils.clamp(wrap(b.pub.ry - b.try), -1.2, 1.2); else if (!isMe) b.p.headYaw = 0;
       sp.center.set(r.position.x, 0.9, r.position.z); // Close to the wheel or the screen, the backs of the people in front don't get in the way.
-      const seen = (isMe || frustum.intersectsSphere(sp)) && (!(clear && b.pub.table === close) || (isMe && this.cine));
+      const seen = (isMe || frustum.intersectsSphere(sp)) && (!((clear || (isMe && this.alone)) && b.pub.table === close) || (isMe && this.cine));
       r.visible = seen; b.p.setLod(d > 7 || i > 14);
       if (seen && (d < 22 || (i + this.frame) % 3 === 0)) b.p.update(dt * (d < 22 ? 1 : 3));
       if (b.tag) { b.tag.visible = settings.names && seen && !isMe && d < 13 && d > 0.6 && b.pub.table !== close; if (b.tag.visible) { r.updateWorldMatrix(true, true); b.p.headTop(b.tag.position); const k = Math.max(0.75, Math.min(1.7, d / 4)) * 0.13, a = b.tag.scale.x / b.tag.scale.y; b.tag.scale.set(k * a, k, 1); } }
     });
     this.frame++; this.ear.copy(cam);
   }
-  private frame = 0; /** The camera is showing the player's own character. */ cine = false;
+  private frame = 0; /** The camera is showing the player's own character. */ cine = false; /** At the poker table the player's own head would cover the cards. */ alone = false;
 }

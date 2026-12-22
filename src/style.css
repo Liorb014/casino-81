@@ -111,3 +111,4 @@ form.add{display:flex;gap:8px}form.add input{flex:1;min-width:0}form.col{display
 #seats span{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:4px 10px;display:grid;text-align:center;line-height:1.2;flex:none;max-width:118px}#seats b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#seats small{font-size:12px;color:var(--dim)}#seats em{font-size:13px;font-style:normal;color:#7dffb0;font-weight:700}#seats .on{background:#6b4a14;border-color:#f3d48a}#seats .off{opacity:.5}
 #seats{top:calc(60px + var(--st))}@media(orientation:portrait){#seats{top:calc(116px + var(--st))}#seats:not([hidden])~#call{top:calc(166px + var(--st))}}
 @media(orientation:landscape){#seats{max-width:calc(100% - 420px)}}
+@media(orientation:landscape){#seats{top:calc(10px + var(--st))}}

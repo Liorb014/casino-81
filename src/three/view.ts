@@ -90,7 +90,7 @@ export class View {
       dir = new THREE.Vector3(0, spin ? 0.05 : 0.62, 0).add(out); min = 1.6;
     } else if (g === 'poker') {
       // The player's own cards and the shared ones fill the picture. Everybody else is in the strip at the top, and a drag away.
-      const s = seat >= 0 ? seat : 2, me = pkPoint(s, 0.06), a = seat >= 0 ? me.a : 0, mid = (x: number, z: number) => { const p = pokerMid(seat, x, z); return W(p.x, TOP_Y, p.z); }; if (seat >= 0) P.push(W(me.x, TOP_Y, me.z)); P.push(mid(-0.37, -0.1), mid(0.37, -0.1), mid(0, -0.36));
+      const s = seat >= 0 ? seat : 2, me = pkPoint(s, 0.06), a = seat >= 0 ? me.a : 0, mid = (x: number, z: number) => { const p = pokerMid(seat, x, z); return W(p.x, TOP_Y, p.z); }; if (seat >= 0) P.push(W(me.x, TOP_Y, me.z)); P.push(mid(-0.37, -0.1), mid(0.37, -0.1), mid(0, tall ? -0.36 : -0.14));
       if (seat < 0) for (const x of [-1.3, 1.3]) P.push(W(x, TOP_Y, 0));
       dir = new THREE.Vector3(0, tall ? 1.75 : 1.5, 0).addScaledVector(out, Math.cos(a)).addScaledVector(side, Math.sin(a));
     } else if (g === 'slots') { const x = slotX(Math.max(0, seat)); for (const a of [-0.36, 0.44]) for (const y of [0.86, 2.02]) P.push(W(x + a, y, y < 1 ? 0.1 : -0.3)); dir = new THREE.Vector3(0, 0.16, 0).add(out); min = 1.0; }
