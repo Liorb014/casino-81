@@ -534,9 +534,31 @@ class WheelParts {
     this.w.rotation.z = this.a; const peg = Math.floor((this.a / (Math.PI * 2)) * 54 + 0.5); if (peg !== this.lastPeg) { this.lastPeg = peg; this.f = 0.5; if (m?.s.phase === 'spin') sound.tick((this.t as any).near()); } this.f *= Math.exp(-dt * 12); this.flap.rotation.z = -this.f;
   }
 }
+/** What the rocket leaves behind: a glowing line that draws the climb like a graph, the area under it, and a mark at each round multiplier it has passed. */
+class Trail {
+  root = new THREE.Group(); private N = 72; private line: THREE.Mesh; private area: THREE.Mesh; private marks: { x: number; o: THREE.Group }[]; private was = '';
+  constructor(private at: (k: number, out: THREE.Vector3) => THREE.Vector3) {
+    const strip = (rows: number) => { const g = new THREE.BufferGeometry(), n = this.N + 1, ix: number[] = []; g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * rows * 3), 3)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * rows * 4), 4)); for (let j = 0; j < this.N; j++) for (let r = 0; r < rows - 1; r++) { const a = j * rows + r, b = a + rows; ix.push(a, b, a + 1, a + 1, b, b + 1); } g.setIndex(ix); const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false })); m.frustumCulled = false; return m; };
+    this.area = strip(2); this.line = strip(4); this.area.renderOrder = 1; this.line.renderOrder = 2; this.root.add(this.area, this.line);
+    this.marks = [1.5, 2, 3, 5, 10, 20, 40].map((x) => { const o = new THREE.Group(), c = document.createElement('canvas'), q = c.getContext('2d')!; c.width = 160; c.height = 72; q.beginPath(); q.roundRect(6, 6, 148, 60, 20); q.fillStyle = 'rgba(4,14,34,.82)'; q.fill(); q.font = `800 42px ${FONT}`; q.textAlign = 'center'; q.textBaseline = 'middle'; q.fillStyle = x >= 10 ? '#ffd76a' : '#d6f4ff'; q.fillText(x + 'x', 80, 39); const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace;
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.05, 14, 10), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false })), s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, transparent: true, depthWrite: false, toneMapped: false })); s.scale.set(0.36, 0.162, 1); s.position.set(0.17, -0.17, 0.08); s.renderOrder = 4; dot.renderOrder = 3; o.add(dot, s); this.at(1 - x ** -0.62, o.position); this.root.add(o); return { x, o }; });
+  }
+  update(k: number, x: number, bad: boolean) {
+    this.root.visible = k > 0.002; const key = k.toFixed(5) + bad; if (!this.root.visible || key === this.was) return; this.was = key;
+    const lp = this.line.geometry.attributes['position'] as THREE.BufferAttribute, lc = this.line.geometry.attributes['color'] as THREE.BufferAttribute, ap = this.area.geometry.attributes['position'] as THREE.BufferAttribute, ac = this.area.geometry.attributes['color'] as THREE.BufferAttribute;
+    const p = new THREE.Vector3(), q = new THREE.Vector3(), cold = new THREE.Color(bad ? '#ff4458' : '#2fc4ff'), hot = new THREE.Color(bad ? '#ff8a94' : '#ffe3a0'), c = new THREE.Color(), low = this.at(0, new THREE.Vector3()).y - 0.12;
+    for (let j = 0; j <= this.N; j++) {
+      const f = j / this.N; this.at(k * f, p); this.at(k * f + 0.004, q).sub(p); const l = Math.hypot(q.x, q.y) || 1, nx = -q.y / l, ny = q.x / l, w = 0.022 + 0.026 * f, W = w + 0.05 + 0.06 * f; c.copy(cold).lerp(hot, Math.max(0, f - 0.72) / 0.28);
+      [-W, -w, w, W].forEach((d, r) => { const i = j * 4 + r; lp.setXYZ(i, p.x + nx * d, p.y + ny * d, p.z); lc.setXYZW(i, c.r, c.g, c.b, r === 0 || r === 3 ? 0 : 0.55 + 0.45 * f); });
+      ap.setXYZ(j * 2, p.x, p.y, p.z - 0.01); ap.setXYZ(j * 2 + 1, p.x, Math.min(low, p.y), p.z - 0.01); ac.setXYZW(j * 2, cold.r, cold.g, cold.b, 0.34); ac.setXYZW(j * 2 + 1, cold.r, cold.g, cold.b, 0.03);
+    }
+    for (const a of [lp, lc, ap, ac]) a.needsUpdate = true; for (const m of this.marks) m.o.visible = x >= m.x;
+  }
+}
 class CrashParts {
   private c = document.createElement('canvas'); private x = this.c.getContext('2d')!; private tx = new THREE.CanvasTexture(this.c); private rocket = new THREE.Group(); private flame: THREE.Mesh; private boom: THREE.Points; private bv: THREE.Vector3[] = []; private bt = 9; private last = 0; private shown = 1;
   private stars = Array.from({ length: 90 }, () => [Math.random(), Math.random(), Math.random()] as const);
+  private trail = new Trail((k, out) => this.curve(k, out));
   constructor(private t: TableView) {
     this.c.width = 16; this.c.height = 9; this.tx.colorSpace = THREE.SRGBColorSpace; const s = new THREE.Mesh(new THREE.PlaneGeometry(SCREEN.w, SCREEN.h), new THREE.MeshBasicMaterial({ map: this.tx, toneMapped: false })); s.position.set(SCREEN.x, SCREEN.y, SCREEN.z + 0.01);
     const body = new THREE.LatheGeometry([[0, 0.5], [0.05, 0.42], [0.095, 0.28], [0.105, 0.1], [0.09, -0.12], [0.06, -0.18], [0, -0.18]].map(([a, b]) => new THREE.Vector2(a!, b!)), 24), white = new THREE.MeshStandardMaterial({ color: '#f1f3f8', roughness: 0.25, metalness: 0.2 }), red = new THREE.MeshStandardMaterial({ color: '#d3213a', roughness: 0.3 });
@@ -545,15 +567,16 @@ class CrashParts {
     const gl = new THREE.Sprite(new THREE.SpriteMaterial({ map: common().glow, color: '#ff8a30', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })); gl.scale.setScalar(0.9); gl.position.y = -0.35; this.flame.add(gl);
     this.rocket.add(new THREE.Mesh(body, white), new THREE.Mesh(nose.scale(1.02, 1.002, 1.02), red), new THREE.Mesh(mergeGeometries(fins)!, red), win, this.flame); this.rocket.scale.setScalar(1.35); this.rocket.traverse((o) => (o.castShadow = true));
     const n = 120, bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); for (let i = 0; i < n; i++) this.bv.push(new THREE.Vector3().randomDirection().multiplyScalar(0.6 + Math.random() * 1.8)); this.boom = new THREE.Points(bg, new THREE.PointsMaterial({ color: new THREE.Color('#ffb04a').multiplyScalar(1.7), size: 0.13, map: common().glow, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })); this.boom.frustumCulled = false; this.boom.visible = false;
-    t.root.add(s, this.rocket, this.boom);
+    t.root.add(s, this.trail.root, this.rocket, this.boom);
   }
   /** The multiplier on the screen now. */
   mult(now: number) { const m = this.t.msg; return !m ? 1 : m.s.phase === 'fly' ? multAt(m.s.air + now - this.t.at) : m.s.end ?? 1; }
-  private curve(k: number, out: THREE.Vector3) { return out.set(-1.15 + k * 2.55, 0.55 + (k ** 2.1) * 2.45 + Math.min(k * 9, 1) * 0.5, -1.72 - Math.min(1, k * 4) * 0.8); }
+  private curve(k: number, out: THREE.Vector3) { return out.set(-1.15 + k * 2.55, 0.55 + (k ** 2.1) * 2.45 + (1 - Math.exp(-k * 7)) * 0.5, -1.72 - Math.min(1, k * 4) * 0.8); }
   update(now: number, dt: number, near: boolean) {
     if (!near) return; const m = this.t.msg, S = m?.s, x = this.mult(now), fly = S?.phase === 'fly', k = fly || S?.phase === 'show' ? 1 - Math.exp(-Math.log(x) * 0.62) : 0;
     const p = this.curve(k, tmp).clone(), q = this.curve(k + 0.01, new THREE.Vector3()); this.rocket.position.copy(p); if (fly) { this.rocket.position.x += Math.sin(now / 37) * 0.006; this.rocket.position.y += Math.sin(now / 29) * 0.006; }
     this.rocket.quaternion.setFromUnitVectors(up, k > 0.004 ? q.sub(p).normalize() : up); this.rocket.visible = S?.phase !== 'show' || x >= MAX_X; this.flame.visible = !!fly; this.flame.scale.set(1, 0.8 + Math.random() * 0.5, 1);
+    this.trail.update(k, x, S?.phase === 'show' && x < MAX_X);
     if (S?.phase === 'show' && this.shown !== S.round && now - this.t.at < 400 && x < MAX_X) { this.shown = S.round; this.bt = 0; this.boom.position.copy(p); }
     this.bt += dt; this.boom.visible = this.bt < 1.4; if (this.boom.visible) { const a = this.boom.geometry.attributes['position'] as THREE.BufferAttribute, e = 1 - Math.exp(-this.bt * 3); this.bv.forEach((v, i) => a.setXYZ(i, v.x * e, v.y * e - this.bt * this.bt * 0.4, v.z * e)); a.needsUpdate = true; (this.boom.material as THREE.PointsMaterial).opacity = 1 - this.bt / 1.4; }
     if (now - this.last < (fly ? 50 : 200)) return; this.last = now; if (this.c.width < 1024) { this.c.width = 1024; this.c.height = 546; this.tx.dispose(); } this.draw(now, x, k);
@@ -563,10 +586,9 @@ class CrashParts {
     const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, end && !top ? '#2a0710' : '#050a1c'); g.addColorStop(1, end && !top ? '#5c1020' : '#123a66'); c.fillStyle = g; c.fillRect(0, 0, W, H);
     for (const [a, b, s] of this.stars) { c.fillStyle = `rgba(255,255,255,${0.25 + s * 0.6})`; const o = S?.phase === 'fly' ? now * 0.00006 * (1 + s * 3) * (1 + k * 3) : now * 0.000004; c.fillRect(((a - o * 0.6) % 1 + 1) % 1 * W, ((b + o) % 1) * H, 1.5 + s * 2.5, 1.5 + s * 2.5); }
     c.strokeStyle = 'rgba(120,200,255,.13)'; c.lineWidth = 1; for (let i = 1; i < 8; i++) { c.beginPath(); c.moveTo(0, (i * H) / 8); c.lineTo(W, (i * H) / 8); c.moveTo((i * W) / 8, 0); c.lineTo((i * W) / 8, H); c.stroke(); }
-    if (k > 0) { const v = new THREE.Vector3(), pt = (j: number) => { this.curve((k * j) / 40, v); return [((v.x - SCREEN.x) / SCREEN.w + 0.5) * W, (0.5 - (v.y - 0.06 - SCREEN.y) / SCREEN.h) * H] as const; }; c.beginPath(); c.moveTo(pt(0)[0], H); for (let j = 0; j <= 40; j++) c.lineTo(...pt(j)); c.lineTo(pt(40)[0], H); c.closePath(); c.fillStyle = end && !top ? 'rgba(255,60,80,.22)' : 'rgba(60,200,255,.2)'; c.fill(); c.beginPath(); for (let j = 0; j <= 40; j++) c.lineTo(...pt(j)); c.lineWidth = 9; c.lineCap = 'round'; c.strokeStyle = end && !top ? '#ff5566' : '#49d3ff'; c.stroke(); }
     c.textAlign = 'center'; c.textBaseline = 'middle'; const t = (s: string, y: number, z: number, col: string, X = W * 0.4) => { c.font = `800 ${z}px ${FONT}`; c.fillStyle = 'rgba(0,0,0,.45)'; c.fillText(s, X + 3, y + 5); c.fillStyle = col; c.fillText(s, X, y); };
     if (!S || S.phase === 'bet') { const l = Math.ceil(this.t.left(now) / 1000); t('81x on crash', H * 0.26, 74, '#7fe0ff', W / 2); if (S?.left) t(String(l), H * 0.55, 190, '#fff', W / 2); else t(tr('שימו הימור כדי לשגר'), H * 0.55, 62, '#fff', W / 2); }
-    else { t(x.toFixed(2) + 'x', H * 0.36, 190, top ? '#ffd76a' : end ? '#ff7585' : '#fff'); if (end) t(tr(top ? 'הגיע לפסגה!' : 'התרסק'), H * 0.63, 68, '#fff'); }
+    else { t(x.toFixed(2) + 'x', H * 0.36, x >= 10 ? 158 : 190, top ? '#ffd76a' : end ? '#ff7585' : '#fff', x >= 10 ? W * 0.33 : W * 0.4); if (end) t(tr(top ? 'הגיע לפסגה!' : 'התרסק'), H * 0.63, 68, '#fff'); }
     (S?.history ?? []).slice(0, 8).forEach((h: number, i: number) => { const X = W - 70 - i * 122; c.beginPath(); c.roundRect(X - 54, H - 58, 108, 42, 12); c.fillStyle = 'rgba(0,0,0,.55)'; c.fill(); c.font = `700 27px ${FONT}`; c.fillStyle = h >= 10 ? '#ffd76a' : h >= 2 ? '#7dffb0' : '#ff8a96'; c.fillText(h.toFixed(2) + 'x', X, H - 35); }); this.tx.needsUpdate = true;
   }
 }
