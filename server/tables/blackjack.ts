@@ -19,8 +19,9 @@ export class Blackjack extends Table {
   wins = new Map<number, { stake: number; back: number }>();
   private shoe: number[] = [];
   private step: (() => void) | null = null;
-  private BET_MS = 15_000;
-  private TURN_MS = 20_000;
+  /** There is no clock: everything goes on when the player says so. Only somebody who keeps others waiting is passed over after this long. */
+  private IDLE_MS = 120_000;
+  private showAt = 0;
 
   constructor(...a: ConstructorParameters<typeof Table>) { super(...a); this.spots = this.seats.map(() => null); }
 
@@ -61,6 +62,7 @@ export class Blackjack extends Table {
       if (this.phase !== 'bet') throw new Refuse('closed');
       if (!this.spots.some((s) => s?.pid === pid)) throw new Refuse('no_bet');
       this.ready.add(pid); this.dirty = true;
+      if (!this.until && this.solo === null) this.until = now + this.IDLE_MS;
       return;
     }
     this.play(pid, String(a.t), now);
@@ -85,8 +87,7 @@ export class Blackjack extends Table {
       if (!this.bank.take(pid, n)) throw new Refuse('no_chips');
       if (b) b.amt += n; else h.backs.push({ pid, amt: n });
     }
-    this.ready.delete(pid);
-    if (!this.until && this.solo === null) this.until = now + this.BET_MS;
+    this.ready.delete(pid); if (!this.ready.size) this.until = 0;
     this.dirty = true;
   }
 
@@ -127,9 +128,11 @@ export class Blackjack extends Table {
       if (isBlackjack(this.dealer)) this.dealerPlay(this.until); else { this.phase = 'play'; this.next(this.until, 0); }
     });
   }
-  private startTurn(now: number, held = false) {
+  /** Whether anybody else at the table is waiting for this player. */
+  private waited(pid: number) { return this.people().some((p) => p !== pid && this.bank.connected(p)); }
+  private startTurn(now: number) {
     const pid = this.spots[this.turn!.seat]!.pid; if (this.bots.has(pid)) return this.after(1300, now, () => this.play(pid, this.botMove(), this.until));
-    this.after(held ? this.bank.hold!(pid) + 1500 : this.TURN_MS, now, () => { if (!held && (this.bank.hold?.(pid) ?? 0) > 0) return this.startTurn(this.until, true); /* away for a moment: the hand waits */ this.spots[this.turn!.seat]!.hands[this.turn!.hand]!.done = true; this.next(this.until, 300); });
+    this.after(this.IDLE_MS, now, () => { if (!this.waited(pid) || (this.bank.hold?.(pid) ?? 0) > 0) return this.startTurn(this.until); this.spots[this.turn!.seat]!.hands[this.turn!.hand]!.done = true; this.next(this.until, 300); });
   }
   override pending(pid: number) { return ['deal', 'play', 'dealer'].includes(this.phase) && this.spots.some((s) => s?.pid === pid); }
   protected override botTurn(pid: number, now: number) { if (this.phase === 'play' && this.turn && this.spots[this.turn.seat]?.pid === pid) this.startTurn(now); }
@@ -178,13 +181,14 @@ export class Blackjack extends Table {
       pay(s!.pid, h.bet, Math.floor(h.bet * mult));
       for (const b of h.backs) pay(b.pid, b.amt, Math.floor(b.amt * mult));
     }
-    this.phase = 'show';
-    this.after(10_000, now, () => {
+    this.phase = 'show'; this.showAt = now; this.ready.clear(); const over = () => {
+      if (this.wins.size && [...this.wins.keys()].some((p) => this.has(p) && !this.waited(p) && this.bank.connected(p) && !this.ready.has(p))) return this.after(this.IDLE_MS, this.until, over);
       this.spots.forEach((s, i) => { if (s?.leaving && this.seats[i] === s.pid) this.seats[i] = null; });
       this.spots = this.seats.map(() => null);
       this.dealer = []; this.holeShown = false; this.wins.clear();
-      this.phase = 'bet'; this.until = 0; this.step = null; this.round++; this.dirty = true;
-    });
+      this.phase = 'bet'; this.until = 0; this.step = null; this.ready.clear(); this.round++; this.dirty = true;
+    };
+    this.after(this.IDLE_MS, now, over);
   }
   /** Getting up in the middle of a round stands on the hand; it is still paid at the end. */
   override leave(pid: number) {
@@ -208,9 +212,12 @@ export class Blackjack extends Table {
   }
   override seatFree(i: number) { return this.seats[i] === null && !this.spots[i]; }
   override freeSeats() { return this.solo === null ? this.seats.filter((p, i) => p === null && !this.spots[i]).length : 0; }
+  /** The results stay until everybody who played has seen them. */
+  override skip(pid: number, _now: number) { if (this.phase === 'show' && this.has(pid)) { this.ready.add(pid); this.dirty = true; } }
   private lastNow = 0;
   tick(now: number) {
     this.lastNow = now;
+    if (this.phase === 'show' && this.step) { const wait = [...this.wins.keys()].filter((p) => this.has(p) && this.bank.connected(p)); if (wait.every((p) => this.ready.has(p)) && (wait.length || now - this.showAt > 9000)) { for (const p of wait) this.ready.add(p); this.until = Math.min(this.until, now); } }
     if (this.phase === 'bet') {
       const s = this.spots.filter((x): x is Spot => !!x);
       if (!s.length) return;
@@ -225,7 +232,7 @@ export class Blackjack extends Table {
     const T = this.turn;
     const mine = T && this.spots[T.seat]?.pid === pid ? this.spots[T.seat]!.hands[T.hand]! : null;
     return {
-      phase: this.phase, left: this.left(now), round: this.round,
+      phase: this.phase, left: this.until - now < 20_000 && (this.phase === 'bet' ? this.ready.size > 0 : (this.phase !== 'play' && this.phase !== 'show') || this.people().length > 1) ? this.left(now) : 0, round: this.round,
       dealer: this.dealer.map((c, i) => (i === 1 && !this.holeShown ? -1 : c)),
       dealerTotal: this.dealer.length ? total(this.holeShown ? this.dealer : this.dealer.slice(0, 1)).total : 0,
       turn: T, ready: [...this.ready],

@@ -6,13 +6,14 @@ import { BEARDS, BUILDS, COLORS, EXTRAS, HAIRS, HAIR_COLORS, OUTFITS, SKINS, ran
 import { rankOf } from '../shared/cards.ts';
 import { TIERS, capOf, MAX_X } from '../shared/crash.ts';
 import { Net, api, type Pub } from './net.ts';
-import { sound, volumes, wake, muffle } from './sound.ts';
+import { callOut, sound, volumes, wake, muffle } from './sound.ts';
 import { en, t as tr } from './i18n.ts';
 import { save, settings, type Settings } from './settings.ts';
 import { SocialUi } from './social.ts';
 import { I, closeSheet, el, esc, say, sheet, toast, ui } from './ui.ts';
 import { blackjackHands, cameUp, pokerHands } from './hands.ts';
 import { SLICES } from '../shared/wheel.ts';
+import { colorOf } from '../shared/roulette.ts';
 import { whyLost } from './why.ts';
 import { HAND_NAMES, category, score } from '../shared/poker.ts';
 import { SLOT_MAX, SLOT_PAYS } from '../shared/slots.ts';
@@ -139,22 +140,33 @@ function remember(m: any) {
   if (g === 'blackjack') m.s.spots.forEach((s: any, seat: number) => { if (s?.p === W.me) L.push({ t: 'bet', seat: seat === me()?.pub.seat ? 'own' : seat, own: true, amt: s.hands[0].bet }); }); else if (g === 'crash') for (const [p, a] of m.s.bets) { if (p === W.me) L.push({ t: 'bet', amt: a }); } else for (const [p, spot, a] of m.s.bets) if (p === W.me) L.push({ t: 'bet', spot, amt: a });
   if (L.length) lastBets[g] = L;
 }
-/** Says that the round was lost, and how much. The reason comes only when the player asks for it. */
+/** Says how the round ended for this player, in every game alike. After a loss there is a button for the reason, for whoever wants it. */
 const lostBox = el<HTMLDivElement>('<div id="lost" class="glass" role="status" hidden></div>'); let lostT = 0;
+function result(kind: 'win' | 'lose' | 'push', text: string, ms: number, high = false) {
+  toast.classList.remove('on'); lostBox.className = `glass ${kind}`; lostBox.innerHTML = `<b>${text}</b>`; lostBox.classList.toggle('mid', !high && W.view.mode !== 'close'); lostBox.hidden = false; clearTimeout(lostT); lostT = window.setTimeout(() => (lostBox.hidden = true), ms);
+}
 function lost(t: TableView, m: any, n: number, ms: number, g: string = t.info.game) {
-  const seat = Math.max(0, me()?.pub.seat ?? 0); toast.classList.remove('on'); lostBox.innerHTML = `<b>${tr('הפסדת {0}', money(n))}</b><button class="btn">${tr('למה?')}</button>`; lostBox.classList.toggle('mid', W.view.mode !== 'close' && g !== 'slots'); lostBox.hidden = false; clearTimeout(lostT); lostT = window.setTimeout(() => (lostBox.hidden = true), ms);
-  lostBox.querySelector('button')!.onclick = () => { sound.tap(); lostBox.hidden = true; sheet(tr('למה הפסדת {0}', money(n)), `<div class="why">${whyLost(m, g, W.me, seat, (p) => esc(W.crowd.all.get(p)?.pub.name ?? tr('שחקן')), money)}</div>`, () => {}, () => {}, { cls: 'whys' }); };
+  const seat = Math.max(0, me()?.pub.seat ?? 0); result('lose', tr('הפסדת {0}', money(n)), ms, g === 'slots'); const b = el<HTMLButtonElement>(`<button class="btn">${tr('למה?')}</button>`); lostBox.append(b);
+  b.onclick = () => { sound.tap(); lostBox.hidden = true; sheet(tr('למה הפסדת {0}', money(n)), `<div class="why">${whyLost(m, g, W.me, seat, (p) => esc(W.crowd.all.get(p)?.pub.name ?? tr('שחקן')), money)}</div>`, () => {}, () => {}, { cls: 'whys' }); };
+}
+/** The end of a round: `stake` was put down and `back` came back. */
+function ended(t: TableView, m: any, stake: number, back: number, high = false) {
+  const d = back - stake, stay = t.info.game === 'blackjack' && t.msg?.s.phase === 'show' ? 9e8 : 0; // blackjack waits for the player, and so does its message
+  if (d < 0) lost(t, m, -d, stay || (high ? 5000 : 9500)); else if (d > 0) result('win', tr('זכית ב-{0}', money(d)), stay || (high ? 4500 : 5500), high); else result('push', tr('תיקו, ההימור חזר'), stay || 4000, high);
 }
 function after(m: any) {
   const s = m.s, t = mine()!, k = t.info.id + ':' + s.round;
-  if (t.info.game === 'slots') { const x = s.m[me()?.pub.seat ?? 0]; if (x?.p === W.me && x.back !== null && lastTurn !== 's' + x.n) { const live = lastTurn === 'g' + x.n; lastTurn = 's' + x.n; if (live && x.back > x.bet) say(tr('זכית ב-{0}!', money(x.back)), 'win', 2600); else if (live && x.back < x.bet) lost(t, m, x.bet - x.back, 5000); } else if (x?.p === W.me) lostBox.hidden = true; else if (x?.p === W.me && x.back === null) lastTurn = 'g' + x.n; if (x?.back === null) lostBox.hidden = true; return draw(); }
-  if (t.info.game === 'poker' && s.turn >= 0 && s.seats[s.turn]?.p === W.me) { const q = 't' + k + s.phase + s.cur + s.pot; if (lastTurn !== q) { lastTurn = q; W.view.cine = false; W.view.self = 0; sound.turn(); if (settings.vibrate) navigator.vibrate?.(60); } }
-  if (s.phase === 'show' && lastTurn !== 'w' + k) {
-    lastTurn = 'w' + k; let stake = 0, back = 0; if (t.info.game === 'crash') { const b = s.bets.find((x: any) => x[0] === W.me); if (b && !b[2]) { stake = b[1]; } else stake = back = 0; } else { const w = s.wins.find((x: any) => x[0] === W.me); if (w) { stake = w[1]; back = w[2]; } }
-    if (stake && back < stake) { const g = t.info.game; setTimeout(() => { if (mine() === t) lost(t, m, stake - back, 9500); }, g === 'blackjack' ? 900 : g === 'poker' ? 1100 : g === 'crash' ? 500 : g === 'roulette' ? 6100 : 1000); }
-    else if (stake && !(t.info.game === 'poker' && W.view.mode === 'close')) { const d = back - stake; setTimeout(() => say(d > 0 ? tr('זכית ב-{0}', money(d)) : tr('תיקו, ההימור חזר'), d > 0 ? 'win' : '', 3200), t.info.game === 'blackjack' || t.info.game === 'poker' ? 500 : t.info.game === 'roulette' ? 5900 : 0); }
+  if (t.info.game === 'slots') {
+    const x = s.m[me()?.pub.seat ?? 0]; if (x?.p !== W.me) return draw(); if (x.back === null) { lastTurn = 'g' + x.n; lostBox.hidden = true; } else if (lastTurn !== 's' + x.n) { const live = lastTurn === 'g' + x.n; lastTurn = 's' + x.n; if (live) ended(t, m, x.bet, x.back, true); } return draw();
   }
-  if (t.info.game === 'crash') { const b = s.bets.find((x: any) => x[0] === W.me); if (b?.[2] && lastTurn !== 'c' + k) { lastTurn = 'c' + k; say(tr('יצאת ב-{0}, זכית ב-{1}', b[2].toFixed(2) + 'x', money(b[3] - b[1])), 'win'); } }
+  if (t.info.game === 'poker' && s.turn >= 0 && s.seats[s.turn]?.p === W.me) { const q = 't' + k + s.phase + s.cur + s.pot; if (lastTurn !== q) { lastTurn = q; W.view.cine = false; W.view.self = 0; sound.turn(); if (settings.vibrate) navigator.vibrate?.(60); } }
+  if ((s.phase === 'spin' || s.phase === 'deal' || (s.phase === 'bet' && t.info.game === 'blackjack') || s.phase === 'pre' || (s.phase === 'fly' && lastTurn[0] !== 'c')) && !lostBox.hidden) lostBox.hidden = true;
+  if (s.phase === 'show' && lastTurn !== 'w' + k) {
+    if (t.info.game === 'roulette') { const n = s.result as number, c = colorOf(n); setTimeout(() => callOut(n ? `${n}, ${c === 'red' ? 'אדום' : 'שחור'}` : 'אפס', n ? `${n}, ${c}` : 'zero'), 350); }
+    lastTurn = 'w' + k; let stake = 0, back = 0; if (t.info.game === 'crash') { const b = s.bets.find((x: any) => x[0] === W.me); if (b && !b[2]) { stake = b[1]; } else stake = back = 0; } else { const w = s.wins.find((x: any) => x[0] === W.me); if (w) { stake = w[1]; back = w[2]; } }
+    if (stake) { const g = t.info.game; setTimeout(() => { if (mine() === t) ended(t, m, stake, back); }, g === 'blackjack' ? 900 : g === 'poker' ? 1100 : g === 'crash' ? 500 : g === 'roulette' ? 6100 : 1000); }
+  }
+  if (t.info.game === 'crash') { const b = s.bets.find((x: any) => x[0] === W.me); if (b?.[2] && lastTurn !== 'c' + k) { lastTurn = 'c' + k; result('win', tr('יצאת ב-{0}, זכית ב-{1}', `<span dir="ltr">${b[2].toFixed(2)}x</span>`, money(b[3] - b[1])), 4500, true); } }
   if (t.info.game === 'blackjack' && s.turn && s.spots[s.turn.seat]?.p === W.me && lastTurn !== 't' + k + s.turn.seat + s.turn.hand) { lastTurn = 't' + k + s.turn.seat + s.turn.hand; W.view.cine = false; W.view.self = 0; sound.turn(); if (settings.vibrate) navigator.vibrate?.(60); }
   draw();
 }
@@ -216,7 +228,7 @@ function paint() {
       if (can) { line = my ? (ready ? tr('ממתינים לשאר השחקנים') : tr('ההימורים שלך: {0}', `<b>${money(my)}</b>`)) : tr(g === 'roulette' ? "בחרו צ'יפ ולחצו על המקום בשולחן" : "בחרו צ'יפ ולחצו על סמל בשולחן"); bar.push(chipRow(true)); row = again(!!my) + (my ? `<button class="btn" data-a="clear">${tr('ניקוי')}</button><button class="btn go" data-a="ready" ${ready ? 'disabled' : ''}>${tr('לסובב')}</button>` : ''); }
       else line = S.phase === 'spin' ? tr('אין יותר הימורים') : g === 'roulette' ? `<span class="hand">${tr('יצא {0}', cameUp(g, res as number))}</span>` : `<span class="hand">${tr('יצא {0}', cameUp(g, SLICES[res as number]!))}</span>`;
     }
-    if (S?.phase === 'show' && t.info.solo && g !== 'slots') row += `<button class="btn go" data-a="next">${tr('לסיבוב הבא')}</button>`;
+    if (S?.phase === 'show' && g === 'blackjack' && ready) line = tr('ממתינים לשאר השחקנים'); else if (S?.phase === 'show' && (t.info.solo || (g === 'blackjack' && S.wins.some((w: any) => w[0] === W.me))) && g !== 'slots') row += `<button class="btn go" data-a="next">${tr('לסיבוב הבא')}</button>`;
     h = `${big}<div class="line">${S && g !== 'slots' && S.phase !== 'deal' && S.phase !== 'fly' && !(g === 'poker' && ((S.phase === 'wait' && t.info.solo) || (S.phase !== 'wait' && S.turn < 0) || S.turn === 6)) ? time(t) : ''}${line}</div>${bar.join('')}${row || low ? `<div class="row fill">${can || g === 'slots' || (g === 'poker' && S?.phase === 'wait') ? low : ''}${row}</div>` : ''}`;
   }
   // The number field keeps its text and the keyboard while everything around it changes.

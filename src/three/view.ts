@@ -52,7 +52,7 @@ export class View {
   blend() { this.k = 0; this.p0.copy(this.cam.position); this.q0.copy(this.cam.quaternion); this.f0 = this.cam.fov; }
   drag(dx: number, dy: number, h: number) {
     if (this.facing) { this.self = 0; this.blend(); } const s = (2.3 / h) * settings.look;
-    if (this.mode === 'close') { this.pan.x = THREE.MathUtils.clamp(this.pan.x + dx * s, -0.9, 0.9); this.pan.y = THREE.MathUtils.clamp(this.pan.y + dy * s, -0.7, 0.7); }
+    if (this.mode === 'close') { this.pan.x = THREE.MathUtils.clamp(this.pan.x - dx * s * 0.6, -0.9, 0.9); this.pan.y = THREE.MathUtils.clamp(this.pan.y - dy * s * 0.6, -0.7, 0.7); } // the table moves along with the finger
     else if (this.mode === 'float') { this.fyaw += dx * s; this.fpitch = THREE.MathUtils.clamp(this.fpitch + dy * s, -1.45, 1.2); }
     else if (this.third) { this.yaw -= dx * s; this.pitch = THREE.MathUtils.clamp(this.pitch - dy * s, -1.18, 0.2); } // around the character: the picture turns to where the finger goes, and down lifts the camera
     else { this.yaw += dx * s; this.pitch = THREE.MathUtils.clamp(this.pitch + dy * s, -1.25, 1.2); }
@@ -93,7 +93,7 @@ export class View {
       for (let i = 0; i < BJ.seats; i++) if (!tall || Math.abs(i - s) <= 1 || (!play && own.includes(i))) { const q = bjPoint(i, tall && i !== s ? 1.1 : 1.22); P.push(W(q.x, TOP_Y, q.z)); } P.push(W(-0.2, TOP_Y, -0.55), W(0.2, TOP_Y, -0.55), W(0, TOP_Y + 0.1, -0.5));
       dir = new THREE.Vector3(0, tall ? 1.5 : 1.12, 0).addScaledVector(out, Math.cos(a)).addScaledVector(side, Math.sin(a));
     } else if (g === 'roulette') {
-      if (S && S.phase !== 'bet' && !(t.shown > 2.5)) { for (const [x, z] of [[-0.6, 0], [0.6, 0], [0, 0.6], [0, -0.6]]) P.push(W(RL.wheelX + x!, TOP_Y, z!)); dir = new THREE.Vector3(0, 1.5, 0).add(out); }
+      if (S && S.phase !== 'bet' && !(t.shown > 2.5)) { for (const [x, z] of [[-0.6, 0], [0.6, 0], [0, 0.6], [0, -0.6]]) P.push(W(RL.wheelX + x!, TOP_Y, z!)); P.push(W(RL.wheelX, TOP_Y + 0.98, -0.8)); dir = new THREE.Vector3(0, 1.15, 0).add(out); }
       else {
         const x0 = RL.gridX - RL.cell * 1.05, x1 = RL.gridX + RL.cell * 13.1, z0 = RL.gridZ - 0.03, z1 = RL.gridZ + RL.cellH * 5 + 0.03; for (const x of [x0, x1]) for (const z of [z0, z1]) P.push(W(x, TOP_Y, z));
         // On an upright phone the long table is turned to run along the screen.
@@ -122,7 +122,7 @@ export class View {
   private behind(me: Body, dt: number) {
     const r = me.p.root.position, sit = me.p.pose === 'sit', cp = THREE.MathUtils.clamp(this.pitch - (sit ? 0.12 : 0.2), -1.3, 0.08), ry = me.p.root.rotation.y, at = new THREE.Vector3(r.x + (sit ? Math.sin(ry) * this.seatAt[0] : 0), sit ? this.seatAt[1] : 1.62, r.z + (sit ? Math.cos(ry) * this.seatAt[0] : 0)), dir = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(cp), Math.sin(cp), Math.cos(this.yaw) * Math.cos(cp)); let d = this.orbit * (sit ? 0.9 : 1);
     // While the ball runs, the camera looks over to the roulette wheel.
-    const g = this.watch, go = sit && g && g.info.game === 'roulette' && g.msg && (g.msg.s.phase === 'spin' || (g.shown >= 0 && g.shown < 2.5)) ? 1 : 0, board = sit && g && g.info.game === 'roulette' && g.shown >= 2.5 ? 1 : 0; this.over += (board - this.over) * Math.min(1, dt * 1.5); this.pull += (go - this.pull) * Math.min(1, dt * 1.7); if (g && this.pull > 0.005) { const w = g.world(RL.wheelX, 1.02, 0); at.lerp(w, this.pull * 0.97); d *= 1 - this.pull * 0.14; }
+    const g = this.watch, go = sit && g && g.info.game === 'roulette' && g.msg && (g.msg.s.phase === 'spin' || (g.shown >= 0 && g.shown < 2.5)) ? 1 : 0, board = sit && g && g.info.game === 'roulette' && g.shown >= 2.5 ? 1 : 0; this.over += (board - this.over) * Math.min(1, dt * 1.5); this.pull += (go - this.pull) * Math.min(1, dt * 1.7); if (g && this.pull > 0.005) { const w = g.world(RL.wheelX, 1.42, 0); at.lerp(w, this.pull * 0.97); d *= 1 + this.pull * 0.08; }
     if (g && this.over > 0.005) { const w = g.world(RL.gridX + RL.cell * 6, 1.0, RL.gridZ + RL.cellH * 2.6), c = cp - 0.34 * this.over; at.lerp(w, this.over * 0.85); dir.set(Math.sin(this.yaw) * Math.cos(c), Math.sin(c), Math.cos(this.yaw) * Math.cos(c)); d *= 1 + this.over * 0.36; }
     for (; d > 0.7; d -= 0.12) { const x = at.x - dir.x * d, z = at.z - dir.z * d, h = this.inside(x, z); if (h && at.y - dir.y * d < h) break; }
     this.turn = this.turn ? (d < this.turn ? d : this.turn + (d - this.turn) * Math.min(1, dt * 4)) : d; this.pos.copy(at).addScaledVector(dir, -this.turn); if (this.pos.y < 0.3) this.pos.y = 0.3; this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(at); this.q.copy(this.want.quaternion); this.eyeY = sit ? 1.5 : 1.68;

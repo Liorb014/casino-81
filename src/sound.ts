@@ -7,6 +7,7 @@ let ctx: AudioContext | null = null, fx: GainNode, music: GainNode, noiseBuf: Au
 export function volumes() { if (!ctx) return; const t = ctx.currentTime; fx.gain.setTargetAtTime(settings.fx * 0.7, t, 0.05); music.gain.setTargetAtTime(settings.music * 0.55, t, 0.15); if (settings.music > 0) band(); }
 /** Browsers allow sound only after a tap. */
 export function wake() {
+  prime();
   if (!ctx) {
     ctx = new AudioContext(); const squash = ctx.createDynamicsCompressor(); squash.connect(ctx.destination); fx = ctx.createGain(); music = ctx.createGain(); fx.gain.value = music.gain.value = 0; fx.connect(squash); wall = ctx.createBiquadFilter(); wall.type = 'lowpass'; wall.Q.value = 0.4; wall.frequency.value = muffled ? 420 : 18000; music.connect(wall); wall.connect(squash);
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; volumes();
@@ -69,3 +70,12 @@ function play(i: number, t: number) {
   for (let b = 0; b < 4; b++) { hiss(t + b * BEAT, 0.16, 0.05, 8200, 0.8, 8200, music); if (b % 2) { hiss(t + b * BEAT + swing, 0.09, 0.032, 8800, 0.8, 8800, music); hiss(t + b * BEAT, 0.12, 0.05, 2300, 0.6, 1800, music); } }
   if (Math.random() < 0.7) { let k = Math.floor(Math.random() * scale.length); for (let b = Math.random() < 0.5 ? 0 : 1; b < 4; b++) { if (Math.random() < 0.72) keys(scale[k]!, t + b * BEAT + (Math.random() < 0.4 ? swing : 0), BEAT * 1.3, 0.085); k = Math.max(0, Math.min(scale.length - 1, k + Math.floor(Math.random() * 3) - 1)); } }
 }
+
+/** Reads something out loud with the device's own voice: in Hebrew where the device has one, otherwise in English. */
+let primed = false;
+export function callOut(he: string, en: string) {
+  if (!('speechSynthesis' in window) || !settings.fx || document.hidden) return; const S = speechSynthesis, all = S.getVoices(), find = (l: string) => all.find((v) => v.lang.toLowerCase().replace('_', '-').startsWith(l)), hv = settings.lang === 'he' ? find('he') ?? find('iw') : undefined, english = settings.lang === 'en' || (all.length > 0 && !hv);
+  const u = new SpeechSynthesisUtterance(english ? en : he), v = english ? find('en') : hv; u.lang = english ? 'en-US' : 'he-IL'; if (v) u.voice = v; u.volume = Math.min(1, settings.fx * 1.2); u.rate = 0.92; S.cancel(); S.speak(u);
+}
+/** Phones let a page speak only after it has spoken once from a tap. */
+function prime() { if (primed || !('speechSynthesis' in window)) return; primed = true; try { speechSynthesis.getVoices(); const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch { /* no voice on this device */ } }

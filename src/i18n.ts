@@ -20,6 +20,8 @@ const EN: Record<string, string> = {
   "על השולחן": "On the table",
   "שלך": "Yours",
   "לסיבוב הבא": "Next round",
+  "המספר האחרון": "last number",
+  "אפס": "zero",
   "למה?": "Why?", "למה הפסדת {0}": "Why you lost {0}", "כוכב": "the star",
   "כתר": "the crown", "דובדבן": "cherry", "לימון": "lemon",
   "פעמון": "bell", "אדום": "red", "שחור": "black",

@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { t as tr } from '../i18n.ts';
 import { BJ, DEALER, PK, RL, SEATS, SL, bjPoint, pkPoint, slotX, tablePose, toWorld, type Game, type Pose } from '../../shared/layout.ts';
 import { randomLook, type Look } from '../../shared/look.ts';
-import { RBETS, WHEEL_ORDER, betAt } from '../../shared/roulette.ts';
+import { RBETS, WHEEL_ORDER, betAt, colorOf } from '../../shared/roulette.ts';
 import { PAYS, SLICES, SYMBOLS } from '../../shared/wheel.ts';
 import { MAX_X, multAt } from '../../shared/crash.ts';
 import { HAND_NAMES } from '../../shared/poker.ts';
@@ -209,7 +209,7 @@ export class TableView {
     const k = [i.solo, i.people].join(); if (k === this.signKey) return; this.signKey = k; dropLabel(this.sign);
     this.sign = label([{ s: tr(i.game === 'slots' ? 'מכונות {0}' : 'שולחן {0}', i.idx + 1), size: 46, color: GAME_COLOR[i.game] }, { s: i.solo ? tr('פרטי') : tr('{0}/{1} שחקנים', i.people, SEATS[i.game].length), size: 34 }], { h: 0.34 }); this.sign.position.set(0, onFelt(i.game) ? 2.12 : i.game === 'slots' ? 2.8 : 1.98, i.game === 'roulette' || i.game === 'poker' ? 0 : 0.25); this.sign.visible = false; this.root.add(this.sign);
   }
-  dispose() { this.root.removeFromParent(); this.dealer.dispose(); this.ctx.chips.drop(this.info.id); dropLabel(this.sign); for (const t of this.tags.values()) dropLabel(t.s); }
+  dispose() { this.root.removeFromParent(); if (this.extra instanceof RouletteParts) this.extra.board.dispose(); this.dealer.dispose(); this.ctx.chips.drop(this.info.id); dropLabel(this.sign); for (const t of this.tags.values()) dropLabel(t.s); }
   world(x: number, y: number, z: number) { const p = toWorld(this.pose, x, z); return new THREE.Vector3(p.x, y, p.z); }
 
   /** Where a tap on the felt means: a seat's circle in blackjack, a bet in the other games. */
@@ -415,7 +415,7 @@ export class TableView {
     if (this.sign) { this.sign.visible = !close && d < 24 && !this.msg?.seats.includes(this.ctx.me()); /* at the player's own table the top of the screen says it */ const z = this.sign.material.map!.image as HTMLCanvasElement, h = 0.34 * Math.min(1, Math.max(0.4, d / 5)); this.sign.scale.set((h * z.width) / z.height, h, 1); } // near by it stays as big on the screen as from a little further
     for (const t of this.tags.values()) { t.s.visible = d < 5 || close; const k = close || d < 1.2 ? 1 : 1.55; if (t.big !== k) { t.s.scale.multiplyScalar(k / t.big); t.big = k; } }
     for (const r of this.rings) { const on = r.userData['on'] as number; (r.material as THREE.MeshBasicMaterial).opacity = on === 2 ? 0.75 + Math.sin(now / 140) * 0.25 : on ? 0.4 + Math.sin(now / 300) * 0.2 : 0; }
-    this.extra?.update(now, dt, near); if (this.info.game === 'roulette') this.light(now);
+    this.extra?.update(now, dt, near); if (this.info.game === 'roulette') { this.light(now); (this.extra as RouletteParts).board.update(this.msg, this.shown, this.root.worldToLocal(tmp.copy(cam))); }
   }
   /** The number that came up blinks on the layout, once the ball has been seen in its pocket. */
   private light(now: number) {
@@ -473,13 +473,35 @@ class SlotParts {
 }
 const TAU = Math.PI * 2, STEP = TAU / STRIP.length;
 
+/** A square board on a stand over the roulette wheel: it shows the number that came up, in its own colour. */
+class NumberBoard {
+  private c = document.createElement('canvas'); private tex: THREE.CanvasTexture; private head = new THREE.Group(); private key = ''; private frame: THREE.MeshStandardMaterial; private face: THREE.MeshBasicMaterial;
+  constructor(root: THREE.Object3D) {
+    this.c.width = this.c.height = 384; this.tex = new THREE.CanvasTexture(this.c); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 4; this.frame = new THREE.MeshStandardMaterial({ color: '#d8b25c', metalness: 1, roughness: 0.28, emissive: '#ffcf60', emissiveIntensity: 0 }); this.face = new THREE.MeshBasicMaterial({ map: this.tex, toneMapped: false });
+    const S = 0.5, box = new THREE.Mesh(new THREE.BoxGeometry(S + 0.06, S + 0.06, 0.05), this.frame), f = new THREE.Mesh(new THREE.PlaneGeometry(S, S), this.face); f.position.z = 0.0262; box.castShadow = true; this.head.add(box, f); this.head.position.set(RL.wheelX, TOP_Y + 0.66, -0.74);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.66, 14).translate(RL.wheelX, TOP_Y + 0.33, -0.775), M.gold), foot = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.018, 28).translate(RL.wheelX, TOP_Y + 0.012, -0.775), M.gold); post.castShadow = true; root.add(this.head, post, foot);
+  }
+  private paint(n: number | null, mode: string) {
+    const c = this.c.getContext('2d')!, w = 384, col = n === null ? '#1a1015' : { red: '#c5162d', black: '#141217', green: '#0f7d45' }[colorOf(n)]; c.fillStyle = col; c.fillRect(0, 0, w, w); const g = c.createRadialGradient(w / 2, w * 0.42, 20, w / 2, w / 2, w * 0.75); g.addColorStop(0, 'rgba(255,255,255,.16)'); g.addColorStop(1, 'rgba(0,0,0,.35)'); c.fillStyle = g; c.fillRect(0, 0, w, w);
+    c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = mode === 'last' ? 'rgba(255,255,255,.72)' : '#fff'; c.font = `800 ${n === null ? 210 : 236}px ${FONT}`; c.fillText(n === null ? '?' : String(n), w / 2, w * 0.47); c.font = `700 46px ${FONT}`; c.fillStyle = '#ffe2a0'; c.direction = document.documentElement.dir === 'rtl' ? 'rtl' : 'ltr';
+    c.fillText(mode === 'spin' ? tr('מסתובב…') : n === null ? tr('רולטה') : mode === 'last' ? tr('המספר האחרון') : tr({ red: 'אדום', black: 'שחור', green: 'אפס' }[colorOf(n)]), w / 2, w * 0.86); this.tex.needsUpdate = true;
+  }
+  /** `cam` in the table's own space: the board leans towards whoever looks at it. */
+  update(m: TableMsg | null, shown: number, cam: THREE.Vector3) {
+    const s = m?.s, mode = s?.phase === 'show' ? 'won' : s?.phase === 'spin' ? 'spin' : 'last', n: number | null = mode === 'spin' ? null : mode === 'won' ? s!.result : s?.history?.[0] ?? null, k = mode + n; if (k !== this.key) { this.key = k; this.paint(n, mode); }
+    const p = this.head.position, dx = cam.x - p.x, dz = Math.max(0.05, cam.z - p.z), yaw = THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.75, 0.75), pit = THREE.MathUtils.clamp(Math.atan2(cam.y - p.y, Math.hypot(dx, dz)), 0, 1.05); this.head.rotation.set(-pit, yaw, 0, 'YXZ');
+    const b = mode === 'won' ? 0.5 + 0.5 * Math.cos(shown * Math.PI * 2 * 1.35) : 0; this.frame.emissiveIntensity = b * 1.5; const z = mode === 'won' ? 1 + 0.14 * Math.exp(-shown * 3) * Math.cos(shown * 14) : 1; this.head.scale.setScalar(z);
+  }
+  dispose() { this.tex.dispose(); this.frame.dispose(); this.face.dispose(); }
+}
 class RouletteParts {
+  board: NumberBoard;
   private rotor = new THREE.Group(); private ball: THREE.Mesh; private a = Math.random() * 6; private lastHit = 0;
   constructor(private t: TableView) {
     const C = common(); this.rotor.position.set(RL.wheelX, TOP_Y, 0);
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.258, 0.445, 111, 1).rotateX(-Math.PI / 2), C.ring); // the picture's outer edge is at 0.445
     const uv = ring.geometry.attributes['uv'] as THREE.BufferAttribute, p = ring.geometry.attributes['position'] as THREE.BufferAttribute; for (let i = 0; i < p.count; i++) uv.setXY(i, 0.5 + p.getX(i) / 0.89, 0.5 - p.getZ(i) / 0.89); ring.position.y = -0.036; ring.receiveShadow = true;
-    this.rotor.add(ring, new THREE.Mesh(C.rotor, M.wood), new THREE.Mesh(C.rotorGold, M.gold)); this.ball = new THREE.Mesh(new THREE.SphereGeometry(0.0155, 16, 12), M.ivory); this.ball.castShadow = true; t.root.add(this.rotor, this.ball);
+    this.rotor.add(ring, new THREE.Mesh(C.rotor, M.wood), new THREE.Mesh(C.rotorGold, M.gold)); this.ball = new THREE.Mesh(new THREE.SphereGeometry(0.0155, 16, 12), M.ivory); this.ball.castShadow = true; t.root.add(this.rotor, this.ball); this.board = new NumberBoard(t.root);
   }
   update(now: number, dt: number, near: boolean) {
     if (!near) return;

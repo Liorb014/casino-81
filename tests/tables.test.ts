@@ -22,7 +22,8 @@ describe('blackjack', () => {
     t.act(2, { t: 'bet', seat: 0, amt: 25 }, 0); t.act(3, { t: 'bet', seat: 0, amt: 10 }, 0);
     t.rig([K, _9, _7, _6, _8, T, _5, _5, _5]);
     let n = 0; const phases = new Set<string>();
-    for (; n < 120_000 && t.round === 1; n += 50) {
+    for (; n < 900_000 && t.round === 1; n += 50) {
+      if (n === 0) for (const p of [1, 2]) t.act(p, { t: 'ready' }, 0);
       t.tick(n); phases.add(t.phase);
       for (const me of [1, 2, 3, 99]) {
         const v = t.view(me, n) as any;
@@ -61,8 +62,14 @@ describe('blackjack', () => {
   });
   it('waits for a player who is away for a moment, and lets a bot play the hand of one who stays away', () => {
     const { b, t } = bj([1, 2]); t.sit(1, 0); t.sit(2, 1); for (const p of [1, 2]) { t.act(p, { t: 'bet', seat: p - 1, amt: 100 }, 0); t.act(p, { t: 'ready' }, 0); } t.rig([_5, K, _9, _6, T, _8, T]);
-    let n = toTurn(t, 0); b.away.set(1, 9000); const to = t.until; for (; n < to + 9000; n += 50) t.tick(n); expect(t.turn).toEqual({ seat: 0, hand: 0 }); expect(t.spots[0]!.hands[0]!.done).toBe(false);
-    b.away.clear(); b.off.add(1); expect(t.handOver(1, n)).toBe(true); const m = n; n = until(t, 'dealer', n - 50) ; expect(n).toBeGreaterThan(m); expect(t.spots[0]!.hands[0]!.cards.length).toBe(3); expect(t.pending(1)).toBe(true); until(t, 'show', n); expect(t.pending(1)).toBe(false); expect(b.chips.get(1)).toBe(1100); expect(b.play.get(1)).toBe(0);
+    let n = toTurn(t, 0); b.away.set(1, 9000); const to = n + 100_000; for (; n < to; n += 50) t.tick(n); expect(t.turn).toEqual({ seat: 0, hand: 0 }); expect(t.spots[0]!.hands[0]!.done).toBe(false);
+    b.away.clear(); b.off.add(1); expect(t.handOver(1, n)).toBe(true); const m = n; while (t.turn?.seat !== 1 && n < m + 60_000) { n += 50; t.tick(n); } t.act(2, { t: 'stand' }, n); n = until(t, 'dealer', n); expect(n).toBeGreaterThan(m); expect(t.spots[0]!.hands[0]!.cards.length).toBe(3); expect(t.pending(1)).toBe(true); until(t, 'show', n); expect(t.pending(1)).toBe(false); expect(b.chips.get(1)).toBe(1100); expect(b.play.get(1)).toBe(0);
+  });
+  it('has no clock: the deal, the turn and the results wait for the player, and only an idle player who holds up others is passed over', () => {
+    const { t } = bj([1, 2]), run = (from: number, ms: number) => { let n = from; for (; n < from + ms; n += 200) t.tick(n); return n; }; t.sit(1, 0); t.act(1, { t: 'bet', seat: 0, amt: 10 }, 0); let n = run(0, 900_000); expect(t.phase).toBe('bet');
+    t.act(1, { t: 'ready' }, n); t.rig([K, _9, _8, _8]); n = toTurn(t, n); n = run(n, 900_000); expect(t.turn).toEqual({ seat: 0, hand: 0 }); expect((t.view(1, n) as any).left).toBe(0); t.act(1, { t: 'stand' }, n); n = until(t, 'show', n); n = run(n, 900_000); expect(t.phase).toBe('show'); t.skip(1, n); n = run(n, 400); expect(t.phase).toBe('bet');
+    t.sit(2, 1); for (const p of [1, 2]) t.act(p, { t: 'bet', seat: p - 1, amt: 10 }, n); t.act(1, { t: 'ready' }, n); t.rig([K, K, _9, _8, _8, _8]); n = run(n, 100_000); expect(t.phase).toBe('bet'); n = run(n, 30_000); expect(t.phase).not.toBe('bet'); n = toTurn(t, n); expect(t.turn!.seat).toBe(0); t.act(1, { t: 'stand' }, n); n = toTurn(t, n); expect(t.turn!.seat).toBe(1); n = run(n, 100_000); expect(t.turn!.seat).toBe(1); n = until(t, 'show', n);
+    t.skip(1, n); n = run(n, 60_000); expect(t.phase).toBe('show'); t.skip(2, n); run(n, 400); expect(t.phase).toBe('bet');
   });
   it('refuses chips on a hand nobody has bet on, and lets the owner take the bet back with theirs', () => {
     const { b, t } = bj([1, 2]);
@@ -90,15 +97,15 @@ describe('blackjack', () => {
     expect(t.spots[0]!.hands.map((h) => h.result)).toEqual(['lose', 'push']);
     expect(b.chips.get(1)).toBe(900); expect(b.chips.get(2)).toBe(900);
   });
-  it('stands for a player who runs out of time, or gets up', () => {
+  it('stands for a player who gets up', () => {
     const { b, t } = bj([1, 2]); t.sit(1, 0); t.sit(2, 1);
     t.act(1, { t: 'bet', seat: 0, amt: 10 }, 0); t.act(2, { t: 'bet', seat: 1, amt: 10 }, 0); t.act(1, { t: 'ready' }, 0); t.act(2, { t: 'ready' }, 0);
     t.rig([K, K, _9, T, _9, _8]);
     let n = toTurn(t, 0); t.leave(1); expect(t.turn).toBe(null);
     expect(() => t.sit(5, 0)).toThrow('seat_taken');
-    n = toTurn(t, n); expect(t.turn!.seat).toBe(1);
+    n = toTurn(t, n); expect(t.turn!.seat).toBe(1); t.act(2, { t: 'stand' }, n);
     until(t, 'show', n); expect(b.chips.get(1)).toBe(1010); expect(b.chips.get(2)).toBe(1010);
-    until(t, 'bet', n); expect(t.seats[0]).toBe(null); t.sit(5, 0);
+    t.skip(2, n + 9000); until(t, 'bet', n); expect(t.seats[0]).toBe(null); t.sit(5, 0);
   });
   it('keeps every chip accounted for over thousands of random rounds', () => {
     const { b, t } = bj([1, 2, 3, 4]); for (const p of b.chips.keys()) { b.chips.set(p, 1e7); t.sit(p, p); }
@@ -117,11 +124,12 @@ describe('blackjack', () => {
         const m = v.can.split && rng(2) ? 'split' : v.can.double && me.total >= 9 && me.total <= 11 ? 'double' : me.total < 16 ? 'hit' : 'stand';
         void h; t.act(t.turn.seat, { t: m }, n);
       }
+      if (t.phase === 'show') for (const p of [1, 2, 3, 4]) t.skip(p, n);
       const was = t.phase; t.tick(n);
       if (was !== 'show' && t.phase === 'show') for (const w of t.wins.values()) { staked += w.stake; back += w.back; }
       for (const [p, v] of b.play) if (v < 0) throw new Error('negative stake ' + p);
     }
-    until(t, 'bet', n);
+    for (const p of [1, 2, 3, 4]) t.skip(p, n); until(t, 'bet', n);
     expect([...b.play.values()]).toEqual([0, 0, 0, 0]);
     expect([...b.chips.values()].reduce((a, c) => a + c, 0)).toBe(4e7 - staked + back);
     expect(back / staked).toBeGreaterThan(0.9); expect(back / staked).toBeLessThan(1.03);
