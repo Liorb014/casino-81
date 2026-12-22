@@ -113,7 +113,7 @@ export class View {
     }
     else if (this.mode === 'close' && table && me && this.cine && me.p.line && me.p.line.t < 8.8) {
       // Close to the game the character isn't in the picture, so for the line the camera goes to its side, and then to its face.
-      const r = me.p.root, t = me.p.line.t, slot = table.info.game === 'slots', f = t < 5.4 ? 0 : 1, L = (x: number, y: number, z: number) => r.localToWorld(new THREE.Vector3(x, y, z)), from = f ? L(slot ? 0.42 : 0.3, 1.42, slot ? 0.5 : 0.85) : L(slot ? 0.72 : 0.62, 1.4, slot ? 0.12 : 0.62), to = f ? L(0, 1.36, 0.06) : L(0.02, 1.06, 0.3); if (f !== this.shot) { this.shot = f; if (!f) this.blend(); }
+      const r = me.p.root, t = me.p.line.t, slot = table.info.game === 'slots', f = t < 5.4 ? 0 : 1, L = (x: number, y: number, z: number) => r.localToWorld(new THREE.Vector3(x, y, z)), from = f ? L(slot ? 0.56 : 0.3, 1.43, slot ? 0.5 : 0.85) : L(slot ? 0.72 : 0.62, 1.4, slot ? 0.12 : 0.62), to = f ? L(0, 1.36, 0.06) : L(0.02, 1.06, 0.3); if (f !== this.shot) { this.shot = f; if (!f) this.blend(); }
       this.pos.copy(from); this.want.up.set(0, 1, 0); this.want.position.copy(from); this.want.lookAt(to); this.q.copy(this.want.quaternion); fov = this.cam.aspect < 1 ? 60 : 50; me.p.headYaw = me.p.headPitch = 0;
     }
     else if (this.mode === 'close' && table && me) { fov = this.close(table, me.pub.seat); this.shot = -1; }
