@@ -132,7 +132,7 @@ export class Person {
   private bones: THREE.Bone[] = [];
   private hi!: THREE.SkinnedMesh; private lo!: THREE.SkinnedMesh;
   private mat: THREE.MeshStandardMaterial;
-  private u = { pal: { value: [] as THREE.Color[] }, noHead: { value: 0 }, red: { value: 0 } };
+  private u = { pal: { value: [] as THREE.Color[] }, noHead: { value: 0 }, jaw: { value: 0 }, red: { value: 0 } };
   private t = Math.random() * 10;
   private phase = 0;
   private blend = 0; // 0 standing, 1 sitting
@@ -148,15 +148,19 @@ export class Person {
     this.look = look;
     this.mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6, metalness: 0 });
     this.mat.onBeforeCompile = (s) => {
-      s.uniforms['uPal'] = this.u.pal; s.uniforms['uNoHead'] = this.u.noHead; s.uniforms['uRed'] = this.u.red;
+      s.uniforms['uPal'] = this.u.pal; s.uniforms['uNoHead'] = this.u.noHead; s.uniforms['uRed'] = this.u.red; s.uniforms['uJaw'] = this.u.jaw;
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\nattribute float reg; uniform vec3 uPal[17]; uniform float uNoHead; varying vec3 vPal; varying float vRo; varying float vSkin; varying vec4 vEye;\nconst float RO[17] = float[17](${ROUGH.map((r) => r.toFixed(2)).join()});`)
+        .replace('#include <common>', `#include <common>\nconst vec3 HC = vec3(0., 1.668, .002); const float HS = 1.13;\nattribute float reg; uniform vec3 uPal[17]; uniform float uNoHead, uJaw; varying vec3 vPal; varying vec3 vMou; varying float vRo; varying float vSkin; varying vec4 vEye;\nconst float RO[17] = float[17](${ROUGH.map((r) => r.toFixed(2)).join()});`)
+        // The mouth: what is below the line between the lips goes down with the jaw. The thin dark strip on that line is stretched into the opening.
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+ vMou = vec3(0.); if (uJaw > 0. && reg > 127.5) { vec3 q = (position - HC) / HS; float u = abs(q.x) / .0232, below = -.0605 + .0022 * min(u * u, 1.44) - q.y, lo = step(0., below), at = max(0., 1. - u * u), wide = exp(-pow(q.x / .05, 2.)) * smoothstep(-.02, .05, q.z);
+  float k = lo * mix(pow(at, .6), wide, smoothstep(.002, .034, below)) * smoothstep(-.17, -.115, q.y); vMou = vec3(lo, step(abs(below), .006) * step(u, .97) * step(.03, q.z), float(int(reg - 128. + .5) == 16)); transformed.y -= k * uJaw; transformed.z -= k * uJaw * .28; }`)
         .replace('#include <project_vertex>', `float hd = step(127.5, reg); int ri = int(reg - hd * 128. + .5); vPal = uPal[ri]; vRo = RO[ri]; vSkin = ri == 0 ? 1. : 0.; vEye = vec4(normal, ri == 2 ? 1. : 0.);\n if (hd * uNoHead > .5) transformed = vec3(0., -9., 0.);\n#include <project_vertex>`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>
-varying vec3 vPal; varying float vRo; varying float vSkin; varying vec4 vEye; uniform float uRed;
+varying vec3 vPal; varying float vRo; varying float vSkin; varying vec4 vEye; uniform float uRed, uJaw; varying vec3 vMou;
 ${VEINS}`)
-        .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vPal; vec3 pal = vPal; if (uRed > .5 && vEye.w > .99) { vec4 v = veins(normalize(vEye.xyz)); diffuseColor.rgb = pal = mix(pal, v.rgb, v.a); }')
+        .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vPal; vec3 pal = vPal; if (uJaw > .001 && vMou.y > .5 && vMou.x > .01 && vMou.x < .99) { if (vMou.z < .5) discard; diffuseColor.rgb = pal = vMou.x < .27 ? vec3(.86, .83, .77) : mix(vec3(.045, .008, .01), vec3(.42, .09, .09), smoothstep(.6, .8, vMou.x)); } if (uRed > .5 && vEye.w > .99) { vec4 v = veins(normalize(vEye.xyz)); diffuseColor.rgb = pal = mix(pal, v.rgb, v.a); }')
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vRo;')
         // Light passes a little through skin, and cloth is brighter at a grazing angle.
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n float rim = pow(1. - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.);\n totalEmissiveRadiance += pal * mix(vec3(.10), vec3(.16, .055, .035) + .10, vSkin) * (.25 + rim * 1.4);`);
@@ -233,6 +237,9 @@ ${VEINS}`)
     for (const i of idx) { let k = map.get(i); if (k === undefined) { k = map.size; map.set(i, k); v1.set(P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!).sub(o); const far = v1.dot(REST_R); pos.push(far < -0.36 ? -0.36 + (far + 0.36) * 3 : far, v1.dot(PALM_R), v1.dot(zz)); /* the sleeve goes on out of the picture */ v1.set(N.getX(i), N.getY(i), N.getZ(i)); nor.push(v1.dot(REST_R), v1.dot(PALM_R), v1.dot(zz)); reg.push(G.getX(i)); } out.push(k); }
     const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); q.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); q.setAttribute('reg', new THREE.Float32BufferAttribute(reg, 1)); q.setIndex(out); const m = new THREE.Mesh(q, this.mat); m.frustumCulled = false; return m;
   }
+  private folP = new THREE.Vector3(); private folT = 0; private folK = 0;
+  /** The right hand goes to a point in the casino, for as long as this is called. */
+  follow(p: THREE.Vector3) { this.folP.copy(p); this.folT = 0.06; }
   /** A gesture. `beat` is called at each clap or knock. */
   emote(e: Emote, beat: (n: number) => void = () => {}) { if (e === 'cheer') return this.cheer(); this.em = e; this.emT = 0; this.emN = 0; this.onEm = beat; }
   private inRoot(x: number, y: number, z: number, out: THREE.Vector3) { const h = this.bones[B_HEAD]!; h.updateWorldMatrix(true, false); return this.root.worldToLocal(out.set(x, y, z).applyMatrix4(h.matrixWorld)); }
@@ -285,6 +292,7 @@ ${VEINS}`)
     let em = this.em, e = 0, eLean = 0, ePitch = 0, eYaw = 0, eRoll = 0; const et = (this.emT += dt);
     if (em) { const D = EMOTES[em]; if (et >= D || this.pose === 'walk') em = this.em = null; else { e = Math.min(1, et * 4.5, (D - et) * 4); e = e * e * (3 - 2 * e); } }
     if (em === 'laugh') { eLean = 0.1 + Math.abs(Math.sin(et * 9)) * 0.05; ePitch = -0.34 + Math.sin(et * 18) * 0.05; } else if (em === 'facepalm') { ePitch = 0.36; eYaw = Math.sin(et * 5) * 0.16; } else if (em === 'bow') { eLean = 0.62 * ss(0.1, 0.9, et) * (1 - ss(1.4, 2.1, et)); ePitch = 0.25; } else if (em === 'dance') { eRoll = Math.sin(et * 6.3) * 0.13; ePitch = Math.abs(Math.sin(et * 6.3)) * 0.14 - 0.05; eYaw = Math.sin(et * 3.15) * 0.3; } else if (em === 'bang') { eLean = 0.12; ePitch = 0.12; } else if (em === 'kiss') { ePitch = -0.1; eLean = et > 0.8 ? 0.06 : 0; }
+    this.u.jaw.value = em === 'laugh' ? e * (0.014 + 0.012 * Math.abs(Math.sin(et * 9))) : 0;
     const sm = this.smoke; if (sm && !sm.over) ePitch -= sm.head * 0.2;
     const dr = this.drink; if (dr) ePitch -= dr.tip * (dr.kind === 2 ? 0.5 : 0.22 + dr.angle * 0.12);
     const B = this.bones, t = this.t, sitting = this.pose === 'sit' ? 1 : 0;
@@ -350,6 +358,9 @@ ${VEINS}`)
         const k = Math.sin(Math.min(1, Math.max(0, 1 - this.reachT / this.reachD)) * Math.PI), kk = k * k * (3 - 2 * k);
         v1.copy(this.reachP); B[B_CHEST]!.updateWorldMatrix(true, false); B[B_CHEST]!.worldToLocal(v1); v1.y += 0.05; v1.z -= 0.13;
         T.lerp(v1, kk); F.lerp(v1.set(0.05, -0.25, 1), kk); N.lerp(v1.set(0, -1, 0), kk);
+      }
+      if (!L) {
+        this.folT -= dt; this.folK += ((this.folT > 0 ? 1 : 0) - this.folK) * Math.min(1, dt * 9); if (this.folK > 0.01) { const c = B[B_CHEST]!; c.updateWorldMatrix(true, false); v1.copy(this.folP); c.worldToLocal(v1); v1.y += 0.05; const far = Math.hypot(v1.x, v1.z) || 1; v1.x -= (v1.x / far) * 0.15; v1.z -= (v1.z / far) * 0.15; F.lerp(v2.set(v1.x / far, -0.3, v1.z / far), this.folK); T.lerp(v1, this.folK); N.lerp(v1.set(0, -1, 0), this.folK); }
       }
       if (ln) { // hands on the table's edge, whatever the back does
         const c = B[B_CHEST]!, a = L ? Math.min(ln.arms, ss1(K * 2)) : ln.arms, w1 = new THREE.Vector3(), f1 = new THREE.Vector3(), n1 = new THREE.Vector3(); if (!L || !ln.spot.table) { if (L) { w1.set(0.24, ln.spot.y + 0.03, ln.spot.z - 0.1); f1.set(-0.45, -0.1, 1); n1.set(0, -1, 0); } else ln.hand(this.nose(new THREE.Vector3()), w1, f1, n1);

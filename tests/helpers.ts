@@ -5,6 +5,7 @@ export class Purse implements Bank {
   take(p: number, n: number) { if (this.chips.get(p)! < n) return false; this.chips.set(p, this.chips.get(p)! - n); this.play.set(p, this.play.get(p)! + n); return true; }
   settle(p: number, s: number, b: number) { this.play.set(p, this.play.get(p)! - s); this.chips.set(p, this.chips.get(p)! + b); }
   balance(p: number) { return this.chips.get(p) ?? 0; }
+  away = new Map<number, number>(); hold(p: number) { return this.away.get(p) ?? 0; }
   connected(p: number) { return !this.off.has(p); }
 }
 let seed = 7;

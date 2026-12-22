@@ -40,7 +40,14 @@ export const sound = {
   pop() { tone(420, 0, 0.09, 0.12, 'sine', 900); },
   clap() { hiss(0, 0.07, 0.4, 1500, 0.7, 900); hiss(0.008, 0.03, 0.25, 3200); },
   thump() { tone(120, 0, 0.16, 0.5, 'sine', 55); hiss(0, 0.05, 0.3, 500); },
-  laugh(high: boolean) { for (let i = 0; i < 6; i++) { const f = (high ? 390 : 210) * (1 - i * 0.045); tone(f * 1.15, 0.1 + i * 0.17, 0.1, 0.1, 'triangle', f * 0.85); hiss(0.1 + i * 0.17, 0.08, 0.05, f * 4, 2); } },
+  /** "Ha ha ha": a voice with the two tones of an open mouth, a breath before each, falling and slowing down. */
+  laugh(high: boolean) {
+    if (!ctx || !settings.fx) return; const o = ctx.createOscillator(), env = ctx.createGain(), sum = ctx.createGain(), t0 = ctx.currentTime + 0.08; o.type = 'sawtooth'; env.gain.value = 0; sum.gain.value = high ? 0.5 : 0.62;
+    for (const [f, q, v] of high ? [[860, 6, 1], [1420, 8, 0.6], [2900, 9, 0.16]] : [[720, 6, 1], [1120, 8, 0.6], [2500, 9, 0.14]] as const) { const b = ctx.createBiquadFilter(), g = ctx.createGain(); b.type = 'bandpass'; b.frequency.value = f!; b.Q.value = q!; g.gain.value = v!; o.connect(b).connect(g).connect(env); }
+    env.connect(sum).connect(fx); let t = 0; const base = high ? 300 : 165;
+    for (let i = 0; i < 11; i++) { const d = 0.155 + i * 0.012, p = base * (i < 2 ? 1.12 + i * 0.12 : 1.36 - i * 0.045), a = t0 + t, v = 0.5 * (1 - i * 0.065); hiss(0.08 + t, 0.05, 0.05 * (1 - i * 0.06), high ? 2300 : 1700, 0.8); o.frequency.setValueAtTime(p * 1.12, a + 0.04); o.frequency.exponentialRampToValueAtTime(p * 0.86, a + d); env.gain.setValueAtTime(0, a + 0.035); env.gain.linearRampToValueAtTime(v, a + 0.06); env.gain.linearRampToValueAtTime(0, a + d * 0.86); t += d; }
+    o.start(t0); o.stop(t0 + t + 0.1);
+  },
   chop() { tone(1250, 0, 0.022, 0.05, 'square'); hiss(0, 0.045, 0.2, 5200, 1.5); },
   sniff() { hiss(0, 0.95, 0.42, 1700, 0.7, 4200); hiss(1.15, 0.22, 0.32, 2600, 0.9, 4600); },
 };

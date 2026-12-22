@@ -9,6 +9,7 @@ const R = 0.037, H = 0.0088;
 /** The player's own hand with a chip in it: it follows the finger over the table, puts the chip down and goes back. */
 export class HandChip {
   root = new THREE.Group(); private arm: THREE.Mesh; private chip: THREE.Mesh; private ring: THREE.Mesh; private shade: THREE.Mesh; private t = 0; private end = -1; private at = new THREE.Vector3(); private to = new THREE.Vector3(); private set = false; private spot: THREE.Vector3 | null = null; private back = new THREE.Vector3(0, 0, 1); private put = false; private down = 1; private gone = false; private from = new THREE.Vector3();
+  /** Seen from outside, the character's own arm carries the chip. */ own: Person | null = null;
   done = false; /** Called once when the chip touches the table. */ onDown: () => void = () => {};
   constructor(p: Person, value: number, scene: THREE.Object3D) {
     const c = CHIPS.find(([v]) => v === value)?.[1] ?? '#1c8a50', face = new THREE.MeshStandardMaterial({ map: chipFace(c, chipName(value)), roughness: 0.5 }), edge = new THREE.MeshStandardMaterial({ map: chipEdge(c), roughness: 0.55 });
@@ -40,7 +41,7 @@ export class HandChip {
     this.shade.position.set(chip.x, TOP_Y + 0.003, chip.z); (this.shade.material as THREE.MeshBasicMaterial).opacity = this.chip.visible ? 0.5 * (this.put ? 0.4 : 1) : 0;
     // Fingertips on the chip, the forearm rising towards the player.
     const E = this.back.clone().multiplyScalar(0.8).setY(-0.02 + 0.62 * this.down).normalize(), f = E.clone().negate(), n = new THREE.Vector3(0, -1, 0); n.addScaledVector(f, -n.dot(f)).normalize(); const x = new THREE.Vector3().crossVectors(f, n), m = new THREE.Matrix4().makeBasis(f, n, x); this.arm.quaternion.setFromRotationMatrix(m);
-    this.arm.position.copy(chip).addScaledVector(E, away * 0.55); this.arm.position.y += H / 2 + away * 0.12; this.arm.visible = away < 0.99;
+    this.arm.position.copy(chip).addScaledVector(E, away * 0.55); this.arm.position.y += H / 2 + away * 0.12; this.arm.visible = away < 0.99 && !this.own; if (this.own && (this.end < 0 || this.end < 0.2 && this.spot)) this.own.follow(this.chip.position);
   }
   dispose() { this.root.removeFromParent(); this.arm.geometry.dispose(); for (const m of [this.chip, this.ring, this.shade]) { m.geometry.dispose(); for (const q of [m.material].flat()) { const t = (q as THREE.MeshStandardMaterial).map; if (t && m === this.chip) t.dispose(); q.dispose(); } } }
 }

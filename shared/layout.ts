@@ -152,3 +152,8 @@ export function walkPath(from: Pose, game: Game, idx: number, seat: Pose): { x: 
   pts.push(fromWing(game, along, 0), { x: s.x, z: s.z });
   return pts;
 }
+
+/** The place in the aisle in front of a chair of this table, looking at the table. */
+export function aisleOf(game: Game, idx: number, x: number, z: number): Pose {
+  const tp = tablePose(game, idx), side = inWing(game, tp.x, tp.z).lat > 0 ? 1.7 : -1.7, q = fromWing(game, inWing(game, x, z).along, side); return { x: q.x, z: q.z, ry: tp.ry + Math.PI };
+}

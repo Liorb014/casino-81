@@ -1,7 +1,7 @@
 import '@fontsource-variable/rubik';
 import './style.css';
 import * as THREE from 'three';
-import { BJ, GAMES, PLAZA_Z, SEATS, WINGS, type Game } from '../shared/layout.ts';
+import { BJ, GAMES, PLAZA_Z, SEATS, WINGS, aisleOf, type Game } from '../shared/layout.ts';
 import { BEARDS, BUILDS, COLORS, EXTRAS, HAIRS, HAIR_COLORS, OUTFITS, SKINS, randomLook, type Look } from '../shared/look.ts';
 import { rankOf } from '../shared/cards.ts';
 import { TIERS, capOf, MAX_X } from '../shared/crash.ts';
@@ -25,6 +25,7 @@ document.documentElement.lang = en ? 'en' : 'he'; document.documentElement.dir =
 const WHY: Record<string, string> = {
   bad_name: 'שם משתמש: 2 עד 16 אותיות או ספרות', bad_pass: 'סיסמה: לפחות 6 תווים', name_taken: 'השם הזה כבר תפוס', wrong: 'שם המשתמש או הסיסמה לא נכונים', slow_down: 'יותר מדי ניסיונות. נסו שוב בעוד כמה דקות', server: 'השרת לא עונה כרגע. נסו שוב',
   max_fly: 'ההימור המרבי הוא 1,000,000', no_chips: 'אין מספיק צ\'יפים', closed: 'ההימורים סגורים', max_bet: 'ההימור המרבי הוא 10,000', no_bet_there: 'אפשר לשים צ\'יפים רק על יד שכבר יש עליה הימור', no_bet: 'קודם שמים הימור', seat_taken: 'הכיסא תפוס', full: 'אין מקום לעמוד בשולחן הזה', private: 'זה שולחן פרטי', no_table: 'השולחן כבר נסגר', not_turn: 'זה לא התור שלך', too_late: 'מאוחר מדי, הטיל התרסק', enough: 'יש לך עדיין צ\'יפים', not_now: 'אי אפשר עכשיו', slot_max: 'ההימור המרבי במכונה הוא 1,000', min_raise: 'ההעלאה קטנה מדי',
+  bot: 'הבוט מסיים את הסיבוב במקומך',
   slow_fx: 'רגע, לאט יותר',
   no_user: 'אין משתמש כזה', self: 'זה המשתמש שלך', friends_already: 'אתם כבר חברים', too_many: 'הגעתם למספר המרבי', not_friend: 'אפשר להוסיף לקבוצה רק חברים', not_owner: 'רק מי שמנהל את הקבוצה יכול', no_group: 'הקבוצה הזאת כבר לא קיימת', bad_group_name: 'צריך שם לקבוצה', call_full: 'השיחה מלאה',
 };
@@ -33,9 +34,19 @@ const why = (k: string) => tr(WHY[k] ?? 'אי אפשר עכשיו');
 // ---- state
 let W: World; const net = new Net();
 let chips = 0, inPlay = 0, online = 1, tables: [number, Game, number, number, number, number][] = [], chip = 25, refill = { below: 100, to: 5000 }, signedIn = false, seenMe = false, fresh = false;
+let placeAt = 0;
 let lastBets: Partial<Record<Game, any[]>> = {}, autoX = localStorage.getItem('auto') ?? '', lastTurn = '', lastBal = 0;
 /** From the street through the lobby into the casino. */
 const walkIn = () => { const b = me(); if (b && !b.pub.table && b.p.root.position.z > PLAZA_Z + 3) W.view.walkIn(); };
+/** Where this player's character was, so that a page that the phone has closed in the background goes on from there. */
+let seated = false, resuming = false, hiddenAt = 0;
+function keepPlace() {
+  const b = me(), t = mine(); if (!b || W.view.intro || W.view.mirror) return; const p = b.p.root.position, q = t && b.pub.table ? aisleOf(t.info.game, t.info.idx, b.tx, b.tz) : { x: p.x, z: p.z, ry: b.p.root.rotation.y };
+  localStorage.setItem('place', JSON.stringify({ id: W.me, x: +q.x.toFixed(2), z: +q.z.toFixed(2), ry: +q.ry.toFixed(2), t: Date.now() }));
+}
+function resume() {
+  try { const q = JSON.parse(localStorage.getItem('place') ?? 'null'), b = me(); if (!q || !b || q.id !== W.me || Date.now() - q.t > 6 * 3600_000) return false; if (b.p.root.position.z < PLAZA_Z + 3) return true; resuming = true; net.send({ t: 'resume', x: q.x, z: q.z, ry: q.ry }); return true; } catch { return false; }
+}
 const me = () => W.crowd.all.get(W.me);
 const mine = () => W.myTable();
 const act = (a: any) => net.send({ t: 'act', a });
@@ -89,12 +100,14 @@ function enter() {
 // ---- messages from the server
 net.onMessage = (m) => {
   switch (m.t) {
-    case 'hello': if (build && m.v && m.v !== build) return location.reload(); build = m.v; W.me = m.me.id; chips = m.me.chips; inPlay = m.me.inPlay; online = m.online; refill = m.refill; lastBal = chips + inPlay; W.crowd.clear(); W.crowd.upsert(m.me, true); if (!seenMe) { seenMe = true; if (m.me.table) { W.view.mode = 'close'; } else if (fresh) { fresh = false; lookSheet(true); } else walkIn(); } net.send({ t: 'mode', mode: W.view.mode }); draw(); break;
-    case 'tables': tables = m.list; if (m.online) online = m.online; W.setTables(m.list); draw(); break;
+    case 'hello': { if (build && m.v && m.v !== build) return location.reload(); build = m.v; const was = mine()?.info.id ?? 0; W.me = m.me.id; chips = m.me.chips; inPlay = m.me.inPlay; online = m.online; refill = m.refill; lastBal = chips + inPlay; W.crowd.clear(); W.crowd.upsert(m.me, true); if (!seenMe) { seenMe = true; if (m.me.table) seated = true; else if (fresh) { fresh = false; lookSheet(true); } else if (!resume()) walkIn(); } else if (was && was !== m.me.table) { W.view.yaw = m.me.ry; W.view.pitch = -0.05; if (W.view.mode === 'close') setMode('eyes'); }
+      if (document.hidden) net.send({ t: 'away', s: (Date.now() - hiddenAt) / 1000 }); net.send({ t: 'mode', mode: W.view.mode }); draw(); break; }
+    case 'bot': say(m.d > 0 ? tr('הבוט סיים את הסיבוב במקומך: זכית ב-{0}', money(m.d)) : m.d < 0 ? tr('הבוט סיים את הסיבוב במקומך: הפסדת {0}', money(-m.d)) : tr('הבוט סיים את הסיבוב במקומך, וההימור חזר'), m.d > 0 ? 'win' : m.d < 0 ? 'lose' : '', 5200); break;
+    case 'tables': tables = m.list; if (m.online) online = m.online; W.setTables(m.list); if (seated && mine()) { seated = false; W.view.yaw = me()!.try; if (settings.toClose) setMode('close'); else W.view.pitch = lookDown(); } draw(); break;
     case 'people': for (const p of m.add as Pub[]) { const was = W.crowd.all.get(p.id)?.pub.table; W.crowd.upsert(p, p.id === W.me); if (p.id === W.me && was !== p.table) moved(was ?? 0, p.table); if (p.id === W.me) draw(); } for (const [i, x, z, r] of m.mv) W.crowd.move(i, x, z, r); for (const i of m.gone) W.crowd.remove(i); break;
     case 'table': remember(m); W.table(m); if (mine()?.info.id === m.id) after(m); break;
     case 'me': chips = m.chips; inPlay = m.inPlay; draw(); break;
-    case 'at': { const b = me(); if (b && !b.path.length) { b.p.root.position.x = b.tx = m.x; b.p.root.position.z = b.tz = m.z; } break; }
+    case 'at': { const b = me(); if (b && !b.path.length) { b.p.root.position.x = b.tx = m.x; b.p.root.position.z = b.tz = m.z; if (m.ry !== undefined) { b.p.root.rotation.y = b.try = W.view.yaw = m.ry; W.view.pitch = -0.05; } else if (resuming) walkIn(); } resuming = false; break; }
     case 'fx': W.crowd.fx(m.id, m.e, m.id === W.me); if (m.id === W.me) mineFx(m.e); break;
     case 'no': say(why(m.why)); draw(); break;
     default: social.onMessage(m);
@@ -114,13 +127,13 @@ function offline(other = false) {
   b.addEventListener('click', () => { if (!other && ++n > 1) return location.reload(); if (other) o.remove(); net.start(); }); if (!other) setTimeout(() => (b.hidden = false), 5000); ui.append(o);
 };
 function moved(was: number, now: number) {
-  if (now) { closeSheet(); const b = me()!; setTimeout(() => { if (mine()?.info.id === now && W.view.mode === 'eyes') { W.view.yaw = b.try; if (settings.autoClose) setMode('close'); } }, Math.min(2900, b.path.length ? 2700 : 0)); } else if (was) { if (W.view.mode === 'close') setMode('eyes'); W.view.pitch = -0.03; }
+  if (now) { closeSheet(); const b = me()!; setTimeout(() => { if (mine()?.info.id === now && W.view.mode === 'eyes') { W.view.yaw = b.try; if (settings.toClose) setMode('close'); else { W.view.pitch = lookDown(); W.view.blend(); } } }, Math.min(2900, b.path.length ? 2700 : 0)); } else if (was) { if (W.view.mode === 'close') setMode('eyes'); W.view.pitch = -0.03; }
   draw();
 }
 /** Keeps the bets of the round, for the "same again" button. */
 function remember(m: any) {
   const t = W.tables.get(m.id), o = t?.msg; if (!t || t !== mine() || !o || o.s.phase !== 'bet' || m.s.phase === 'bet' || t.info.game === 'poker' || t.info.game === 'slots') return; const g = t.info.game, L: any[] = [];
-  if (g === 'blackjack') m.s.spots.forEach((s: any, seat: number) => { if (s?.p === W.me) L.push({ t: 'bet', seat: 'own', amt: s.hands[0].bet }); }); else if (g === 'crash') for (const [p, a] of m.s.bets) { if (p === W.me) L.push({ t: 'bet', amt: a }); } else for (const [p, spot, a] of m.s.bets) if (p === W.me) L.push({ t: 'bet', spot, amt: a });
+  if (g === 'blackjack') m.s.spots.forEach((s: any, seat: number) => { if (s?.p === W.me) L.push({ t: 'bet', seat: seat === me()?.pub.seat ? 'own' : seat, own: true, amt: s.hands[0].bet }); }); else if (g === 'crash') for (const [p, a] of m.s.bets) { if (p === W.me) L.push({ t: 'bet', amt: a }); } else for (const [p, spot, a] of m.s.bets) if (p === W.me) L.push({ t: 'bet', spot, amt: a });
   if (L.length) lastBets[g] = L;
 }
 function after(m: any) {
@@ -132,7 +145,7 @@ function after(m: any) {
     if (stake && !(t.info.game === 'poker' && W.view.mode === 'close')) { const d = back - stake; setTimeout(() => say(d > 0 ? tr('זכית ב-{0}', money(d)) : d < 0 ? tr('הפסדת {0}', money(-d)) : tr('תיקו, ההימור חזר'), d > 0 ? 'win' : d < 0 ? 'lose' : '', 2600), t.info.game === 'blackjack' || t.info.game === 'poker' ? 500 : 0); }
   }
   if (t.info.game === 'crash') { const b = s.bets.find((x: any) => x[0] === W.me); if (b?.[2] && lastTurn !== 'c' + k) { lastTurn = 'c' + k; say(tr('יצאת ב-{0}, זכית ב-{1}', b[2].toFixed(2) + 'x', money(b[3] - b[1])), 'win'); } }
-  if (t.info.game === 'blackjack' && s.turn && s.spots[s.turn.seat]?.p === W.me && lastTurn !== 't' + k + s.turn.hand) { lastTurn = 't' + k + s.turn.hand; W.view.cine = false; W.view.self = 0; sound.turn(); if (settings.vibrate) navigator.vibrate?.(60); }
+  if (t.info.game === 'blackjack' && s.turn && s.spots[s.turn.seat]?.p === W.me && lastTurn !== 't' + k + s.turn.seat + s.turn.hand) { lastTurn = 't' + k + s.turn.seat + s.turn.hand; W.view.cine = false; W.view.self = 0; sound.turn(); if (settings.vibrate) navigator.vibrate?.(60); }
   draw();
 }
 
@@ -155,14 +168,15 @@ function paint() {
     const S = t.msg?.s, g = t.info.game, seat = b.pub.seat, can = S?.phase === 'bet', bar: string[] = [], L = lastBets[g]?.reduce((a, x) => a + x.amt, 0) ?? 0; let line = '', row = '';
     const again = (has: boolean) => (!has && L && L <= chips ? `<button class="btn" data-a="again">${tr('שוב {0}', money(L))}</button>` : ''), ready = S?.ready?.includes(W.me), names = (p: number) => esc(W.crowd.all.get(p)?.pub.name ?? tr('שחקן'));
     if (!S) line = tr('רגע, השולחן נטען…');
+    else if (b.pub.bot) line = tr('הבוט מסיים את הסיבוב במקומך');
     else if (g === 'blackjack') {
-      const my = seat >= 0 ? S.spots[seat] : null, own = my?.p === W.me ? my : null, turn = S.turn && S.spots[S.turn.seat], myTurn = turn?.p === W.me, backs = S.spots.flatMap((s: any, i: number) => (s && s.p !== W.me ? [[i, s] as const] : []));
+      const all = S.spots.filter((s: any) => s?.p === W.me) as any[], turn = S.turn && S.spots[S.turn.seat], myTurn = turn?.p === W.me, own = myTurn ? turn : all[0] ?? null, backs = S.spots.flatMap((s: any, i: number) => (s && s.p !== W.me ? [[i, s] as const] : []));
       if (can) {
-        const staked = own || backs.some(([, s]: any) => s.hands[0].backs.some((x: any) => x[0] === W.me)); line = own ? (ready ? tr('ממתינים לשאר השחקנים') : tr('ההימור שלך: {0}', `<b>${money(own.hands[0].bet)}</b>`)) : tr(seat >= 0 ? "שימו צ'יפ על העיגול שלכם" : 'אפשר להמר על ידיים של אחרים'); bar.push(chipRow(true)); if (backs.length) bar.push(`<div class="row scroll backs"><span>${tr('להמר {0} על היד של:', money(chip))}</span>${backs.map(([i, s]: any) => `<button class="btn" data-back="${i}">${names(s.p)}</button>`).join('')}</div>`);
+        const staked = own || backs.some(([, s]: any) => s.hands[0].backs.some((x: any) => x[0] === W.me)); line = own ? (ready ? tr('ממתינים לשאר השחקנים') : all.length > 1 ? tr('{0} ידיים, הימור של {1}', all.length, `<b>${money(all.reduce((a, s) => a + s.hands[0].bet, 0))}</b>`) : tr('ההימור שלך: {0}', `<b>${money(own.hands[0].bet)}</b>`)) : tr(seat >= 0 ? "שימו צ'יפים על עיגול אחד או יותר" : 'אפשר להמר על ידיים של אחרים'); bar.push(chipRow(true)); if (backs.length) bar.push(`<div class="row scroll backs"><span>${tr('להמר {0} על היד של:', money(chip))}</span>${backs.map(([i, s]: any) => `<button class="btn" data-back="${i}">${names(s.p)}</button>`).join('')}</div>`);
         row = (seat >= 0 ? `<button class="btn ${own ? '' : 'go'}" data-a="own">${own ? '+ ' + money(chip) : tr('להמר {0}', money(chip))}</button>` : '') + again(!!staked) + (staked ? `<button class="btn" data-a="clear">${tr('ניקוי')}</button>` : '') + (own ? `<button class="btn go" data-a="ready" ${ready ? 'disabled' : ''}>${tr('לחלק קלפים')}</button>` : '');
       } else {
-        const cur = own?.hands[myTurn ? S.turn.hand : 0], hands = own ? own.hands.map((x: any) => `${x.total}${x.soft && x.total < 21 ? tr(' רך') : ''}`).join(' / ') : '';
-        line = S.phase === 'deal' ? tr('מחלקים קלפים') : (own ? `<span class="hand">${tr('היד שלך: {0}', `<b>${hands}</b>`)}</span>` : '') + (S.dealer.length ? `<span>${tr('הדילר: {0}', `<b>${S.dealerTotal}</b>`)}</span>` : '') + (S.phase === 'play' && !myTurn && turn ? `<span>${tr('התור של {0}', names(turn.p))}</span>` : S.phase === 'dealer' ? `<span>${tr('הדילר משחק')}</span>` : '');
+        const cur = own?.hands[myTurn ? S.turn.hand : 0], hands = own ? (myTurn ? own.hands : all.flatMap((s) => s.hands)).map((x: any) => `${x.total}${x.soft && x.total < 21 ? tr(' רך') : ''}`).join(' / ') : '';
+        line = S.phase === 'deal' ? tr('מחלקים קלפים') : (own ? `<span class="hand">${tr(myTurn || all.length < 2 ? 'היד שלך: {0}' : 'הידיים שלך: {0}', `<b dir="ltr">${hands}</b>`)}</span>` : '') + (S.dealer.length ? `<span>${tr('הדילר: {0}', `<b>${S.dealerTotal}</b>`)}</span>` : '') + (S.phase === 'play' && !myTurn && turn ? `<span>${tr('התור של {0}', names(turn.p))}</span>` : S.phase === 'dealer' ? `<span>${tr('הדילר משחק')}</span>` : '');
         if (myTurn && S.can && cur) row = `<button class="btn green" data-a="hit">${tr('קלף')}</button><button class="btn red" data-a="stand">${tr('לעצור')}</button><button class="btn" data-a="double" ${S.can.double && chips >= cur.bet ? '' : 'disabled'}>${tr('הכפלה')}</button>${S.can.split ? `<button class="btn" data-a="split" ${chips >= own.hands[S.turn.hand].bet ? '' : 'disabled'}>${tr('פיצול')}</button>` : ''}`;
       }
     } else if (g === 'poker') {
@@ -215,12 +229,12 @@ let drag: { id: number; x: number; y: number; v: number; on: boolean; spot: { se
 function dragTo(x: number, y: number) {
   const t = mine(), h = W.hand; if (!drag || !t || !h) return; ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - ((y - 46) / innerHeight) * 2), W.view.cam);
   const hit = ray.intersectObject(t.hit, false)[0]; let p = hit?.point; if (!p) { const o = ray.ray.origin, d = ray.ray.direction, far = Math.hypot(t.pose.x - o.x, o.y - TOP_Y, t.pose.z - o.z) + 0.8, k = d.y < -0.05 ? (TOP_Y - o.y) / d.y : 99; p = ray.ray.at(Math.min(k, far), new THREE.Vector3()); if (p.y < TOP_Y) p.y = TOP_Y; }
-  const s = hit ? t.spotAt(hit.point) : null, S = t.msg?.s, seat = me()!.pub.seat, g = t.info.game; drag.spot = s && S && (g === 'slots' ? s.seat === seat && S.m[seat]?.back !== null : S.phase === 'bet' && (g !== 'blackjack' || s.seat === seat || !!S.spots[s.seat!])) ? s : null; h.move(p, drag.spot ? t.spotPos(drag.spot) : null, W.view.cam);
+  const s = hit ? t.spotAt(hit.point) : null, S = t.msg?.s, seat = me()!.pub.seat, g = t.info.game; drag.spot = s && S && (g === 'slots' ? s.seat === seat && S.m[seat]?.back !== null : S.phase === 'bet' && (g !== 'blackjack' || canLay(t, s.seat!))) ? s : null; h.move(p, drag.spot ? t.spotPos(drag.spot) : null, W.view.cam);
 }
 panel.addEventListener('pointerdown', (e) => { const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-chip]'); if (!b || b.disabled || drag) return; drag = { id: e.pointerId, x: e.clientX, y: e.clientY, v: Number(b.dataset['chip']), on: false, spot: null }; });
 addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-  if (!drag.on) { if (dy > -10 || Math.abs(dx) > -dy * 1.6) return; drag.on = sliding = true; chip = drag.v; panel.setPointerCapture(e.pointerId); W.view.self = 0; W.view.cine = false; if (W.view.mode !== 'close') setMode('close'); W.grab(drag.v); sound.tap(); panel.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', (c as HTMLElement).dataset['chip'] === String(chip))); }
+  if (!drag.on) { if (dy > -10 || Math.abs(dx) > -dy * 1.6) return; drag.on = sliding = true; chip = drag.v; panel.setPointerCapture(e.pointerId); W.view.self = 0; W.view.cine = false; W.grab(drag.v); sound.tap(); panel.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', (c as HTMLElement).dataset['chip'] === String(chip))); }
   dragAt = [e.clientX, e.clientY]; dragTo(e.clientX, e.clientY);
 });
 const dropChip = (e: PointerEvent, ok: boolean) => {
@@ -251,18 +265,22 @@ panel.addEventListener('click', (e) => {
 panel.addEventListener('change', (e) => { const i = e.target as HTMLInputElement; if (i.id === 'raise') { sliding = false; i.blur(); return draw(); } if (i.id === 'auto') { const n = Number(i.value); autoX = n >= 1.01 ? String(Math.min(MAX_X, n)) : ''; i.value = autoX; localStorage.setItem('auto', autoX); act({ t: 'auto', auto: Number(autoX) || 0 }); i.blur(); draw(); } });
 
 // ---- views
-function setMode(m: Mode) { if (m === 'close' && !mine()) return; const g = mine()?.info.game; W.view.seatPitch = g === 'wheel' ? 0.04 : g === 'crash' ? 0.12 : g === 'slots' ? -0.1 : -0.4; W.view.setMode(m, me()); net.send({ t: 'mode', mode: m }); draw(); }
+/** How far down the player looks from behind the character: onto the table, or at what stands in front of it. */
+const lookDown = () => { const g = mine()?.info.game, [p, f, y] = g === 'wheel' || g === 'crash' ? [0.05, 0, 1.85] : g === 'slots' ? [-0.08, 0, 1.6] : g === 'roulette' ? [-0.62, 0.3, 1.3] : [-0.8, 0.42, 1.2]; W.view.seatAt = [f!, y!]; return p!; };
+/** Whether chips of this player can go on a circle: an own hand, an empty chair's circle, or a hand that somebody has bet on. */
+const canLay = (t: TableView, seat: number) => { const S = t.msg!.s, seats = t.msg!.seats; return !!S.spots[seat] || seats[seat] === W.me || (seats[seat] === null && seats.includes(W.me)); };
+function setMode(m: Mode) { if (m === 'close' && !mine()) return; W.view.seatPitch = lookDown(); W.view.setMode(m, me()); net.send({ t: 'mode', mode: m }); draw(); }
 modes.addEventListener('click', (e) => { const m = (e.target as HTMLElement).closest('button')?.dataset['m'] as Mode | undefined; if (m) { wake(); setMode(m); } });
 top.querySelector('#pals')!.addEventListener('click', () => { wake(); social.main(); }); top.querySelector('#gear')!.addEventListener('click', () => { wake(); settingsSheet(); });
 lineBtn.addEventListener('click', (e) => { const f = (e.target as HTMLElement).closest<HTMLElement>('button')?.dataset['f']; if (!f) return; wake(); if (f === 'menu') actSheet(); else if (f === 'leave') leaveSheet();  else net.send({ t: f }); });
 /** The table the player has come up to, walking or floating: one tap joins it. */
 let beside = 0, besideKey = '';
-const joinBtn = el<HTMLButtonElement>('<button id="join" hidden></button>'); joinBtn.addEventListener('click', () => { wake(); const n = W.tables.get(beside); if (n) n.info.free ? go({ table: n.info.id }) : tableSheet(n); });
+const joinBtn = el<HTMLButtonElement>('<button id="join" hidden></button>'); joinBtn.addEventListener('click', () => { wake(); const n = W.tables.get(beside); if (n) n.info.free || n.info.solo === W.me ? go({ table: n.info.id }) : tableSheet(n); });
 function lookAround() {
   const b = me(), c = W.view.cam, fl = W.view.mode === 'float', at = mine(); let best: TableView | undefined, bd = fl ? 5.2 : 3.9;
   if (b && !W.view.mirror && (fl || (!at && !b.path.length))) { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(c.quaternion).setY(0).normalize(); for (const t of W.tables.values()) { const i = t.info, o = fl ? c.position : b.p.root.position, dx = t.pose.x - o.x, dz = t.pose.z - o.z, d = Math.hypot(dx, dz); if (t === at || (i.solo && i.solo !== W.me) || d > bd || (d > 1.2 && (dx * f.x + dz * f.z) / d < 0.45)) continue; best = t; bd = d; } }
   const i = best?.info, k = i ? [i.id, i.free, i.people].join() : ''; beside = i?.id ?? 0; if (k === besideKey) return; besideKey = k; joinBtn.hidden = !i; if (!i) return;
-  joinBtn.style.setProperty('--g', GAME_COLOR[i.game]); joinBtn.innerHTML = `<b>${tr(i.free ? 'להצטרף' : i.game === 'blackjack' ? 'לעמוד ולהמר על אחרים' : 'אין כיסא פנוי')}</b><span>${GAME_NAME[i.game]} · ${tableName(i.game, i.idx + 1)}</span><span>${i.solo ? tr('פרטי') : tr('{0}/{1} שחקנים', i.people, SEATS[i.game].length)}</span>`;
+  joinBtn.style.setProperty('--g', GAME_COLOR[i.game]); joinBtn.innerHTML = `<b>${tr(i.free || i.solo === W.me ? 'להצטרף' : i.game === 'blackjack' ? 'לעמוד ולהמר על אחרים' : 'אין כיסא פנוי')}</b><span>${GAME_NAME[i.game]} · ${tableName(i.game, i.idx + 1)}</span><span>${i.solo ? tr('פרטי') : tr('{0}/{1} שחקנים', i.people, SEATS[i.game].length)}</span>`;
 }
 /** Out of the game, or straight to another one. With chips on the table it says first what happens to them. */
 function leaveSheet() {
@@ -278,7 +296,7 @@ function actSheet() {
   const smoke = !settings.smoke ? '' : on ? a('puff', 'שאיפה', '💨') + a('ash', 'לאפר', '🫳') + a('out', 'לכבות', '✖️') : '', fresh = settings.smoke ? a('smoke1', 'סיגריה', '🚬') + a('smoke2', 'סיגר', CIGAR) : '', beer = b.p.drink?.kind === 1 && b.p.drink.end < 0, drink = settings.drink ? a('shot', 'שוט', '🥃') + a('beer', 'בירה', '🍺') + (beer ? a('sip', 'לגימה', '😋') : '') : '', line = settings.lines ? a('line', 'שורה עם קשית', '💵') + a('bare', 'שורה ישר מהשולחן', '👃') : '';
   sheet(tr('הדמות שלי'), `<div class="emo">${EMOJI.map((e) => `<button data-e="${e}">${e}</button>`).join('')}</div><h3>${tr('תנועות')}</h3><div class="acts">${EMOTE_LIST.map((e) => `<button class="btn" data-e="${e}"><i>${GEST[e][0]}</i>${tr(GEST[e][1])}</button>`).join('')}</div>${fresh || line || drink ? `<h3>${tr('שתייה, עישון וקוק')}</h3><div class="acts two">${drink}</div><div class="acts two">${fresh}</div><div class="acts two">${smoke}</div><div class="acts two">${line}</div>` : ''}`, (d) => {
     closeSheet(); const f = d['f']; if (d['e']) return net.send({ t: 'fx', e: d['e'] }); if (!f) return;
-    if (f === 'line' || f === 'bare') { W.view.self = 0; W.view.cine = true; if (W.view.mode === 'float') setMode(mine() ? 'close' : 'eyes'); net.send({ t: 'line', bare: f === 'bare' }); }
+    if (f === 'line' || f === 'bare') { W.view.self = 0; W.view.cine = true; net.send({ t: 'line', bare: f === 'bare' }); }
     else if (f === 'smoke1' || f === 'smoke2') { net.send({ t: 'smoke', k: f === 'smoke1' ? 1 : 2 }); W.view.showMe(4.4); } else if (f === 'shot' || f === 'beer') { net.send({ t: 'drink', k: f === 'beer' ? 1 : 2 }); W.view.showMe(f === 'beer' ? 3.6 : 3.4); } else if (f === 'out') net.send({ t: 'smoke', k: 0 }); else net.send({ t: f });
   }, () => {}, { dim: false, cls: 'act' });
 }
@@ -308,21 +326,21 @@ function menuSheet() {
 function settingsSheet() {
   const pct = (v: number) => Math.round(v * 100) + '%', range = (k: 'music' | 'fx' | 'voice' | 'look', s: string, max = 1, min = 0) => `<label class="set"><span>${tr(s)}</span><input type="range" data-r="${k}" min="${min}" max="${max}" step="0.05" value="${settings[k]}" dir="ltr"><output>${pct(settings[k])}</output></label>`;
   const pick = (k: 'lang' | 'quality', s: string, o: [string, string][]) => `<div class="set"><span>${tr(s)}</span><div class="seg">${o.map(([v, n]) => `<button data-s="${k}" data-v="${v}" aria-pressed="${settings[k] === v}">${n}</button>`).join('')}</div></div>`;
-  const flip = (k: 'vibrate' | 'names' | 'lines' | 'smoke' | 'drink' | 'autoClose', s: string) => `<label class="set"><span>${tr(s)}</span><input type="checkbox" class="sw2" data-b="${k}" ${settings[k] ? 'checked' : ''}></label>`;
-  const s = sheet(tr('הגדרות'), pick('lang', 'שפה', [['he', 'עברית'], ['en', 'English']]) + range('music', 'מוזיקה') + range('fx', 'צלילי המשחק') + range('voice', 'קול החברים בשיחה') + pick('quality', 'איכות תמונה', [['auto', tr('אוטומטית')], ['low', tr('חסכונית')], ['high', tr('גבוהה')]]) + range('look', 'רגישות מבט', 2, 0.4) + flip('autoClose', 'להתקרב לבד כשמתיישבים') + flip('names', 'שמות מעל הדמויות') + flip('vibrate', 'רטט בתור שלי') + flip('drink', 'להציג אלכוהול') + flip('smoke', 'להציג עישון') + flip('lines', 'להציג שורות קוק'),
+  const flip = (k: 'vibrate' | 'names' | 'lines' | 'smoke' | 'drink' | 'toClose', s: string) => `<label class="set"><span>${tr(s)}</span><input type="checkbox" class="sw2" data-b="${k}" ${settings[k] ? 'checked' : ''}></label>`;
+  const s = sheet(tr('הגדרות'), pick('lang', 'שפה', [['he', 'עברית'], ['en', 'English']]) + range('music', 'מוזיקה') + range('fx', 'צלילי המשחק') + range('voice', 'קול החברים בשיחה') + pick('quality', 'איכות תמונה', [['auto', tr('אוטומטית')], ['low', tr('חסכונית')], ['high', tr('גבוהה')]]) + range('look', 'רגישות מבט', 2, 0.4) + flip('toClose', 'להתקרב לבד כשמתיישבים') + flip('names', 'שמות מעל הדמויות') + flip('vibrate', 'רטט בתור שלי') + flip('drink', 'להציג אלכוהול') + flip('smoke', 'להציג עישון') + flip('lines', 'להציג שורות קוק'),
     (d) => { const k = d['s'] as 'lang' | 'quality' | undefined; if (!k || settings[k] === d['v']) return; save(k, d['v'] as never); location.reload(); }); // both change pictures that are drawn once, when the casino opens
   s.addEventListener('input', (e) => { const i = e.target as HTMLInputElement, k = i.dataset['r'] as 'music' | undefined; if (!k) return; save(k, Number(i.value)); (i.nextElementSibling as HTMLElement).textContent = pct(Number(i.value)); volumes(); social.voice.volume(); if ((k as string) === 'fx') sound.tap(); });
   s.addEventListener('change', (e) => { const i = e.target as HTMLInputElement, k = i.dataset['b'] as keyof Settings | undefined; if (!k) return; save(k, i.checked as never); if (k === 'lines' && !i.checked) for (const b of W.crowd.all.values()) b.p.stopLine(); if (k === 'drink' && !i.checked) for (const b of W.crowd.all.values()) b.p.endDrink(); if (k === 'smoke' && !i.checked) for (const b of W.crowd.all.values()) b.p.endSmoke(); draw(); });
 }
 const RULES: [string, string][] = en ? [
   ['Chips', 'belong to the game only and have no value in money. When you run out, you get more for free.'], ['Views', '"Behind" shows your character, and dragging turns the camera around it. Pinch all the way in to look through its eyes. "Close" moves up to the game, and "Float" frees your eyes to tour the casino while your character stays put.'],
-  ['Blackjack', "get close to 21 without going over. Blackjack pays 3 to 2, and the dealer stands on 17. Only you can see your cards. You can also put chips on the hand of another player who has already bet, without seeing that hand's cards: you win or lose together. When they double, your bet doesn't grow, and when they split, it stays on the first hand."],
+  ['Blackjack', "get close to 21 without going over. Blackjack pays 3 to 2, and the dealer stands on 17. Only you can see your cards. You can play several hands in one round: put chips on the circles of empty chairs too, a different amount on each. You can also put chips on the hand of another player who has already bet, without seeing that hand's cards: you win or lose together. When they double, your bet doesn't grow, and when they split, it stays on the first hand."],
   ['Poker', "Texas Hold'em without a limit, blinds 25 and 50. Each player gets two cards that only they can see, and five shared cards are opened. The best five cards out of seven take the pot. Alone, you play against the dealer, who sees only their own cards."],
   ['Roulette', 'tap a number, a line between numbers or a corner. One zero. A number pays 35 to 1.'], ['Wheel of Fortune', '54 stops. Each symbol pays its own number, and the star and the crown pay 40 to 1.'], ['81x on crash', 'the multiplier climbs from 1.00. Get out before the crash and you get your bet times the multiplier. How far a bet can fly depends on its size: 16x from 5 chips, 36x from 500, 62x from 5,000 and 81x from 10,000. There it is paid by itself.'],
   ['Slot Machine', `three of a kind on the middle line win: 81 pays ${SLOT_PAYS.logo}, seven ${SLOT_PAYS.seven}, BAR ${SLOT_PAYS.bar}, bell ${SLOT_PAYS.bell}, lemon ${SLOT_PAYS.lemon}, cherry ${SLOT_PAYS.cherry} times the bet. Two cherries give the bet back.`],
 ] : [
   ["הצ'יפים", 'הם של המשחק בלבד ואין להם ערך בכסף. כשנגמרים, מקבלים עוד בחינם.'], ['מבטים', '"מאחור" מראה את הדמות שלכם, וגרירה באצבע מסובבת את המצלמה סביבה. צביטה לקירוב עד הסוף עוברת למבט מהעיניים. "מקרוב" מתקרב למשחק, ו"ריחוף" משחרר את העיניים לסיור בקזינו בזמן שהדמות נשארת במקום.'],
-  ["בלאק ג'ק", "מתקרבים ל-21 בלי לעבור. בלאק ג'ק משלם 3 ל-2, והדילר עוצר ב-17. רק אתם רואים את הקלפים שלכם. אפשר לשים צ'יפים גם על יד של שחקן אחר שכבר הימר, בלי לראות את הקלפים שלה: זוכים או מפסידים יחד איתו. בהכפלה ההימור שלכם לא גדל, ובפיצול הוא נשאר על היד הראשונה."],
+  ["בלאק ג'ק", "מתקרבים ל-21 בלי לעבור. בלאק ג'ק משלם 3 ל-2, והדילר עוצר ב-17. רק אתם רואים את הקלפים שלכם. אפשר לשחק כמה ידיים באותו סיבוב: שמים צ'יפים גם על עיגולים של כיסאות ריקים, בכל אחד סכום אחר. אפשר לשים צ'יפים גם על יד של שחקן אחר שכבר הימר, בלי לראות את הקלפים שלה: זוכים או מפסידים יחד איתו. בהכפלה ההימור שלכם לא גדל, ובפיצול הוא נשאר על היד הראשונה."],
   ['פוקר', 'טקסס הולדם בלי הגבלה, עם הימורי פתיחה של 25 ו-50. כל שחקן מקבל שני קלפים שרק הוא רואה, ונפתחים חמישה קלפים משותפים. חמשת הקלפים הטובים מתוך שבעה לוקחים את הקופה. לבד משחקים מול הדילר, שרואה רק את הקלפים שלו.'],
   ['רולטה', 'לחיצה על מספר, על קו בין מספרים או על פינה. אפס אחד. מספר משלם 35 ל-1.'], ['גלגל המזל', '54 משבצות. כל סמל משלם פי המספר שלו, והכוכב והכתר משלמים 40 ל-1.'], ['81x on crash', "המכפיל עולה מ-1.00. יוצאים לפני ההתרסקות ומקבלים את ההימור כפול המכפיל. גודל ההימור קובע עד לאן אפשר להגיע: 16x מ-5 צ'יפים, 36x מ-500, 62x מ-5,000 ו-81x מ-10,000. שם ההימור משולם לבד."],
   ['מכונת מזל', `שלוש תמונות זהות בשורה האמצעית זוכות: 81 משלם פי ${SLOT_PAYS.logo}, שבע פי ${SLOT_PAYS.seven}, BAR פי ${SLOT_PAYS.bar}, פעמון פי ${SLOT_PAYS.bell}, לימון פי ${SLOT_PAYS.lemon}, דובדבן פי ${SLOT_PAYS.cherry}. שני דובדבנים מחזירים את ההימור.`],
@@ -367,7 +385,7 @@ function tap(x: number, y: number) {
   if (W.view.mode !== 'close') { const best = personAt(x, y, h ? h.distance + 0.6 : 16, false); if (best) return social.person(best, W.crowd.all.get(best)!.pub.name); }
   if (!h || h.distance > 24) return;
   const t = h.object.userData['table'] as TableView; if (t !== mine()) return tableSheet(t); const s = t.spotAt(h.point), S = t.msg?.s; if (!s || !S) return; if (t.info.game === 'slots') { if (s.seat === me()!.pub.seat && S.m[s.seat!]?.back !== null) spin(); return; } if (S.phase !== 'bet') return;
-  if (s.seat !== undefined) { const m = me()!; if (s.seat !== m.pub.seat && !S.spots[s.seat]) { if (t.msg!.seats[s.seat] === null) return; return say(why('no_bet_there')); } act({ t: 'bet', seat: s.seat, amt: chip }); } else act(t.info.game === 'crash' ? { t: 'bet', amt: chip, auto: Number(autoX) || 0 } : { t: 'bet', spot: s.spot, amt: chip });
+  if (s.seat !== undefined) { const m = me()!; if (!canLay(t, s.seat)) return m.pub.seat < 0 && t.msg!.seats[s.seat] === null ? undefined : say(why('no_bet_there')); act({ t: 'bet', seat: s.seat, amt: chip }); } else act(t.info.game === 'crash' ? { t: 'bet', amt: chip, auto: Number(autoX) || 0 } : { t: 'bet', spot: s.spot, amt: chip });
 }
 const setStick = (x: number, y: number) => { const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } W.view.stick.x = x; W.view.stick.y = y; knob.style.transform = `translate(${x * 36}px,${-y * 36}px)`; };
 let sid = -1; const sm = (e: PointerEvent) => { const r = stick.getBoundingClientRect(); setStick((e.clientX - r.left - r.width / 2) / 44, -(e.clientY - r.top - r.height / 2) / 44); };
@@ -382,21 +400,21 @@ let last = 0, sentAt = 0, focusAt = 0, sent = [0, 0, 0], lookSent = 0;
 function loop(now: number) {
   requestAnimationFrame(loop); const dt = Math.min(0.1, (now - last) / 1000 || 0.016); last = now; W.update(dt, now); muffle(W.view.cam.position.z > PLAZA_Z ? 0.12 + W.lobby.open * 0.88 : 1);
   if (!signedIn) return; if (drag?.on) dragTo(dragAt[0]!, dragAt[1]!); const t = mine(), b = me(), c = W.view.cam.position;
-  if (now - focusAt > 400) { focusAt = now; lookAround(); net.send({ t: 'focus', x: +c.x.toFixed(1), z: +c.z.toFixed(1) }); if (t && W.view.mode === 'eyes' && !W.view.third && Math.abs(W.view.yaw - lookSent) > 0.12) { lookSent = W.view.yaw; net.send({ t: 'look', ry: +lookSent.toFixed(2) }); } }
+  if (now - focusAt > 400) { focusAt = now; lookAround(); if (now - placeAt > 3000) { placeAt = now; keepPlace(); } net.send({ t: 'focus', x: +c.x.toFixed(1), z: +c.z.toFixed(1) }); if (t && W.view.mode === 'eyes' && !W.view.third && Math.abs(W.view.yaw - lookSent) > 0.12) { lookSent = W.view.yaw; net.send({ t: 'look', ry: +lookSent.toFixed(2) }); } }
   if (t) {
     const e = panel.querySelector<HTMLElement>('[data-time]'); if (e) { const s = Math.ceil(t.left(now) / 1000), S = t.msg?.s; e.textContent = String(s); e.classList.toggle('hot', s <= 5 && (S?.phase === 'bet' || S?.phase === 'play' || !!S?.can)); }
     const m = t.info.game === 'crash' ? panel.querySelector<HTMLElement>('[data-mult]') : null; if (m) { const x = multiplier(t, now); m.textContent = x.toFixed(2) + 'x'; const k = panel.querySelector<HTMLElement>('[data-cash]'), bet = t.msg?.s.bets.find((q: any) => q[0] === W.me); if (k && bet) k.textContent = tr('לצאת עם {0}', money(Math.floor(bet[1] * Math.min(x, capOf(bet[1]))))); }
   }
   social.tick(); void b;
 }
-addEventListener('resize', () => { if (!W) return; W.resize(); W.update(0.001, performance.now()); html = ''; draw(); }); document.addEventListener('visibilitychange', () => { if (!document.hidden) net.nudge(); }); addEventListener('pageshow', (e) => { if (e.persisted) net.nudge(); }); gl.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lostGl = window.setTimeout(() => location.reload(), 4000); }); gl.addEventListener('webglcontextrestored', () => clearTimeout(lostGl)); addEventListener('online', () => net.nudge()); document.addEventListener('gesturestart', (e) => e.preventDefault());
+addEventListener('resize', () => { if (!W) return; W.resize(); W.update(0.001, performance.now()); html = ''; draw(); }); document.addEventListener('visibilitychange', () => { if (!signedIn) return; if (document.hidden) { hiddenAt = Date.now(); keepPlace(); net.send({ t: 'away' }); } else { net.send({ t: 'back' }); net.nudge(); } }); addEventListener('pageshow', (e) => { if (e.persisted) net.nudge(); }); gl.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lostGl = window.setTimeout(() => location.reload(), 4000); }); gl.addEventListener('webglcontextrestored', () => clearTimeout(lostGl)); addEventListener('online', () => net.nudge()); document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 (async () => {
   const load = el('<div id="load">' + tr('פותחים את הקזינו…') + '</div>'); document.body.append(load);
   try {
     await Promise.all([loadPeople(), document.fonts.load(`700 40px ${FONT}`, 'אב'), document.fonts.load(`700 40px ${FONT}`, 'AB'), document.fonts.load(`800 40px ${FONT}`, 'אב12')]);
     W = new World(gl); W.lobby.onDoor = () => { if (W.view.cam.position.distanceTo(new THREE.Vector3(0, 1.6, PLAZA_Z)) < 9) sound.door(); }; W.view.onIntro = (k) => { if (k === 'greet') { W.lobby.greet(); say(tr('ערב טוב, {0}. ברוכים הבאים!', me()?.pub.name ?? ''), 'win', 3200); } }; W.onWalk = (x, z, ry) => { const n = performance.now(); if (n - sentAt < 110) return; if (Math.hypot(x - sent[0]!, z - sent[1]!) < 0.02 && Math.abs(ry - sent[2]!) < 0.05) return; sentAt = n; sent = [x, z, ry]; net.send({ t: 'move', x: +x.toFixed(2), z: +z.toFixed(2), ry: +ry.toFixed(2) }); };
-    (window as any).casino = { W, net, tap, setMode }; const who = await api('me').catch(() => ({ user: null }));
+    (window as any).casino = { W, net, tap, setMode, ray }; const who = await api('me').catch(() => ({ user: null }));
     if (who.user) { demo(); enter(); } else showLogin(); requestAnimationFrame(loop); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); setTimeout(() => { load.style.opacity = '0'; setTimeout(() => load.remove(), 500); }, 150);
   } catch (e) { console.error(e); load.textContent = tr('המכשיר הזה לא מצליח להציג תלת ממד. נסו לעדכן את הדפדפן.'); }
 })();

@@ -1,4 +1,4 @@
-export interface Pub { id: number; name: string; look: any; x: number; z: number; ry: number; table: number; seat: number; stand: number; mode: 'eyes' | 'close' | 'float'; away: boolean; line?: number; bare?: boolean; smoke?: [number, number, number, number] | 0; drink?: [number, number, number, number] | 0 }
+export interface Pub { id: number; name: string; look: any; x: number; z: number; ry: number; table: number; seat: number; stand: number; mode: 'eyes' | 'close' | 'float'; away: boolean; bot?: boolean; line?: number; bare?: boolean; smoke?: [number, number, number, number] | 0; drink?: [number, number, number, number] | 0 }
 type Handler = (m: any) => void;
 /** The line to the server. It comes back by itself after a lost connection.
  *  Nothing here may wait without an end: a phone that wakes up holds connections that look alive and never answer. */

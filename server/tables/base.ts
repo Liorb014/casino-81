@@ -7,7 +7,10 @@ export interface Bank {
   /** Ends a stake: `payout` is everything that comes back, the stake included. */
   settle(pid: number, stake: number, payout: number): void;
   balance(pid: number): number;
+  /** False once somebody has been away for longer than their chair is kept. */
   connected(pid: number): boolean;
+  /** For somebody who is away: how much longer their chair is kept, in milliseconds. */
+  hold?(pid: number): number;
 }
 export type Rng = (n: number) => number; // whole number in 0..n-1
 
@@ -35,6 +38,7 @@ export abstract class Table {
   }
   people(): number[] { return [...this.seats, ...this.stands].filter((p): p is number => p !== null); }
   has(pid: number) { return this.seats.includes(pid) || this.stands.includes(pid); }
+  seatFree(i: number) { return this.seats[i] === null; }
   freeSeats() { return this.solo === null ? this.seats.filter((s) => s === null).length : 0; }
   sit(pid: number, seat?: number): number {
     if (this.solo !== null && this.solo !== pid) throw new Refuse('private');
@@ -59,9 +63,17 @@ export abstract class Table {
   leave(pid: number) {
     this.seats = this.seats.map((p) => (p === pid ? null : p));
     this.stands = this.stands.map((p) => (p === pid ? null : p));
-    this.ready.delete(pid);
+    this.ready.delete(pid); this.bots.delete(pid);
     this.dirty = true;
   }
+  /** Players who stayed away: a bot ends the round for them. */
+  bots = new Set<number>();
+  /** True while the round still needs somebody to play for this player. Bets that are settled by themselves don't. */
+  pending(_pid: number): boolean { return false; }
+  /** A bot takes over, if there is anything left to play. */
+  handOver(pid: number, now: number): boolean { if (!this.pending(pid)) return false; this.bots.add(pid); this.botTurn(pid, now); this.dirty = true; return true; }
+  /** The bot has just taken over, maybe in the middle of this player's turn. */
+  protected botTurn(_pid: number, _now: number) { /* most games have no turns */ }
   /** True while closing the table would lose somebody's bet. */
   abstract busy(): boolean;
   abstract act(pid: number, a: any, now: number): void;

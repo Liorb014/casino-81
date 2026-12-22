@@ -58,6 +58,8 @@ export class Crash extends Table {
     }
     super.leave(pid);
   }
+  /** A flight with an automatic way out goes on by itself. Without one the chips are taken out when the player leaves the table. */
+  override pending(pid: number) { const b = this.bets.get(pid); return this.phase === 'fly' && !!b && !b.out && b.auto > 0; }
   tick(now: number) {
     if (this.phase === 'bet') {
       if (!this.bets.size) return;

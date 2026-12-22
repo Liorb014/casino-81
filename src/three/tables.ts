@@ -232,7 +232,7 @@ export class TableView {
   private lay(pid: number, to: THREE.Vector3, amount: number) { if (pid === this.ctx.me() && performance.now() < this.byHand) { this.byHand = 0; this.ctx.person(pid)?.reach(to); return this.onLaid(); } this.ctx.chips.fly(this.purse(pid), to, amount); this.ctx.person(pid)?.reach(to); sound.chip(this.near()); }
   /** The place in the room of what spotAt() found. */
   spotPos(s: { seat?: number; spot?: string }): THREE.Vector3 {
-    const g = this.info.game, y = TOP_Y + 0.002; if (g === 'blackjack') { const own = this.msg?.seats[s.seat!] === this.ctx.me() || !this.msg?.s.spots[s.seat!], c = bjPoint(s.seat!, BJ.betR, own ? 0 : 0.165); return this.world(c.x, y, c.z); }
+    const g = this.info.game, y = TOP_Y + 0.002; if (g === 'blackjack') { const x = this.msg?.s.spots[s.seat!], own = !x || x.p === this.ctx.me(), c = bjPoint(s.seat!, BJ.betR, own ? 0 : 0.165); return this.world(c.x, y, c.z); }
     if (g === 'crash') { const a = (Math.max(0, this.msg?.seats.indexOf(this.ctx.me()) ?? 3) - 3) * ARC.step; return this.world(Math.sin(a) * ARC.betR, y, ARC.cz + Math.cos(a) * ARC.betR); }
     if (g === 'slots') return this.world((s.seat! - (SL.n - 1) / 2) * SL.step, 0.94, 0.06);
     const [x, z] = this.betPoint(s.spot!); return this.world(x, y, z);
@@ -335,7 +335,7 @@ export class TableView {
     if (S.dealer.length && S.phase !== 'deal') tag('dt', String(S.dealerTotal), 0, y + 0.16, -0.46, { h: 0.085, bg: 'rgba(20,12,14,.85)', border: '#d8b25c' });
     if (S.phase === 'show' && old?.s.phase !== 'show') for (const [p, stake, back] of S.wins as [number, number, number][]) { if (p === me) back > stake ? sound.win() : back < stake ? sound.lose() : sound.chip(true); if (back > stake) this.ctx.person(p)?.cheer(); }
     // whose turn it is, and in the betting time where chips can go
-    this.rings.forEach((r, i) => { r.userData['on'] = S.turn?.seat === i ? 2 : S.phase === 'bet' && (m.seats[i] === me || (S.spots[i] && this.near())) ? 1 : 0; });
+    this.rings.forEach((r, i) => { r.userData['on'] = S.turn?.seat === i ? 2 : S.phase === 'bet' && (m.seats[i] === me || (S.spots[i] ? this.near() : this.near() && m.seats[i] === null && m.seats.includes(me))) ? 1 : 0; });
     if (S.turn) { const s = SEATS.blackjack[S.turn.seat]!; this.dealer.headYaw = Math.atan2(s.x, s.z + 1.12); } else this.dealer.headYaw = 0;
   }
 
@@ -399,7 +399,7 @@ export class TableView {
     for (const l of this.lampParts) l.visible = !close;
     if (near) this.dealer.update(dt); this.dealer.setLod(d > 7.5);
     this.dealer.root.visible = d < 45;
-    if (this.sign) { this.sign.visible = !close && d < 24; const z = this.sign.material.map!.image as HTMLCanvasElement, h = 0.34 * Math.min(1, Math.max(0.4, d / 5)); this.sign.scale.set((h * z.width) / z.height, h, 1); } // near by it stays as big on the screen as from a little further
+    if (this.sign) { this.sign.visible = !close && d < 24 && !this.msg?.seats.includes(this.ctx.me()); /* at the player's own table the top of the screen says it */ const z = this.sign.material.map!.image as HTMLCanvasElement, h = 0.34 * Math.min(1, Math.max(0.4, d / 5)); this.sign.scale.set((h * z.width) / z.height, h, 1); } // near by it stays as big on the screen as from a little further
     for (const t of this.tags.values()) t.s.visible = d < 5 || close;
     for (const r of this.rings) { const on = r.userData['on'] as number; (r.material as THREE.MeshBasicMaterial).opacity = on === 2 ? 0.75 + Math.sin(now / 140) * 0.25 : on ? 0.4 + Math.sin(now / 300) * 0.2 : 0; }
     this.extra?.update(now, dt, near);

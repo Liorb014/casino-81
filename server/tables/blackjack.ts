@@ -71,14 +71,15 @@ export class Blackjack extends Table {
     const n = amount(a.amt), seat = a.seat;
     if (!Number.isInteger(seat) || seat < 0 || seat >= this.seats.length) throw new Refuse('bad_bet');
     let s = this.spots[seat] ?? null;
-    if (this.seats[seat] === pid) {
+    // A player at the table also plays the circles of empty chairs, each with a bet of its own.
+    if (s ? s.pid === pid : this.seats[seat] === pid || (this.seats[seat] === null && this.seats.includes(pid))) {
       if ((s?.hands[0]!.bet ?? 0) + n > MAX_BET) throw new Refuse('max_bet');
       if (!this.bank.take(pid, n)) throw new Refuse('no_chips');
       if (!s) s = this.spots[seat] = { pid, leaving: false, hands: [{ cards: [], bet: 0, done: false, doubled: false, split: false, backs: [], result: null }] };
       s.hands[0]!.bet += n;
     } else {
       // Chips on somebody else's hand: only on top of a bet that its player has already made.
-      if (!s) throw new Refuse('no_bet_there');
+      if (!s || a.own) throw new Refuse('no_bet_there');
       const h = s.hands[0]!, b = h.backs.find((x) => x.pid === pid);
       if ((b?.amt ?? 0) + n > MAX_BET) throw new Refuse('max_bet');
       if (!this.bank.take(pid, n)) throw new Refuse('no_chips');
@@ -126,8 +127,17 @@ export class Blackjack extends Table {
       if (isBlackjack(this.dealer)) this.dealerPlay(this.until); else { this.phase = 'play'; this.next(this.until, 0); }
     });
   }
-  private startTurn(now: number) {
-    this.after(this.TURN_MS, now, () => { this.spots[this.turn!.seat]!.hands[this.turn!.hand]!.done = true; this.next(this.until, 300); });
+  private startTurn(now: number, held = false) {
+    const pid = this.spots[this.turn!.seat]!.pid; if (this.bots.has(pid)) return this.after(1300, now, () => this.play(pid, this.botMove(), this.until));
+    this.after(held ? this.bank.hold!(pid) + 1500 : this.TURN_MS, now, () => { if (!held && (this.bank.hold?.(pid) ?? 0) > 0) return this.startTurn(this.until, true); /* away for a moment: the hand waits */ this.spots[this.turn!.seat]!.hands[this.turn!.hand]!.done = true; this.next(this.until, 300); });
+  }
+  override pending(pid: number) { return ['deal', 'play', 'dealer'].includes(this.phase) && this.spots.some((s) => s?.pid === pid); }
+  protected override botTurn(pid: number, now: number) { if (this.phase === 'play' && this.turn && this.spots[this.turn.seat]?.pid === pid) this.startTurn(now); }
+  /** The usual way to play a hand. It never puts more chips on the table. */
+  private botMove(): 'hit' | 'stand' {
+    const { total: t, soft } = total(this.spots[this.turn!.seat]!.hands[this.turn!.hand]!.cards), up = pointsOf(this.dealer[0]!), high = up >= 7 || up === 1;
+    if (soft) return t <= 17 || (t === 18 && (up >= 9 || up === 1)) ? 'hit' : 'stand';
+    return t >= 17 ? 'stand' : t <= 11 ? 'hit' : t === 12 ? (up >= 4 && up <= 6 ? 'stand' : 'hit') : high ? 'hit' : 'stand';
   }
   private next(now: number, pause: number) {
     this.turn = null;
@@ -179,12 +189,11 @@ export class Blackjack extends Table {
   /** Getting up in the middle of a round stands on the hand; it is still paid at the end. */
   override leave(pid: number) {
     if (this.phase === 'bet') this.act(pid, { t: 'clear' }, 0);
-    const seat = this.seats.indexOf(pid), s = seat >= 0 ? this.spots[seat] : null;
     super.leave(pid);
-    if (s && this.phase !== 'bet') {
-      s.leaving = true;
-      if (this.turn?.seat === seat) { for (const h of s.hands) h.done = true; this.next(this.lastNow, 300); }
-    }
+    if (this.phase === 'bet') return;
+    const own = this.spots.filter((s): s is Spot => s?.pid === pid), now = this.turn && this.spots[this.turn.seat];
+    for (const s of own) s.leaving = true;
+    if (now?.pid === pid) { for (const h of now.hands) h.done = true; this.next(this.lastNow, 300); }
   }
   override sit(pid: number, seat?: number) {
     // A chair whose last player's hand is still on the table is free only when the round ends.
@@ -197,6 +206,7 @@ export class Blackjack extends Table {
     }
     return super.sit(pid, seat);
   }
+  override seatFree(i: number) { return this.seats[i] === null && !this.spots[i]; }
   override freeSeats() { return this.solo === null ? this.seats.filter((p, i) => p === null && !this.spots[i]).length : 0; }
   private lastNow = 0;
   tick(now: number) {

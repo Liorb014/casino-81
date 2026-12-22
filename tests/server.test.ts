@@ -91,6 +91,20 @@ describe('the casino', () => {
     a.send({ t: 'move', x: 500, z: 0, ry: 1 }); await a.until(() => a.msgs.some((m) => m.t === 'at'));
     a.send({ t: 'mode', mode: 'float' }); a.send({ t: 'move', x: x1 + 0.4, z: at().z, ry: 0 }); await new Promise((r) => setTimeout(r, 80)); expect(at().x).toBe(x1); a.ws.close();
   });
+  it('keeps the chair for 20 seconds, then a bot ends the round and the character waits beside the table', async () => {
+    const a = await new Bot().signup('away1'), c = app.casino; a.send({ t: 'goto', game: 'blackjack', solo: true }); await a.until(() => !!a.me()?.table); const T = a.me().table, p = c.players.get(a.id)!, z0 = p.z;
+    a.send({ t: 'away', s: 12 }); await a.until(() => a.me()?.away); await new Promise((r) => setTimeout(r, 1200)); expect(p.table?.id).toBe(T); a.send({ t: 'back' }); await a.until(() => !a.me()?.away); expect(p.table?.id).toBe(T);
+    a.send({ t: 'act', a: { t: 'bet', seat: a.me().seat, amt: 100 } }); a.send({ t: 'act', a: { t: 'ready' } }); await a.until(() => a.tables.get(T)?.s.phase === 'deal' || a.tables.get(T)?.s.phase === 'play');
+    a.send({ t: 'away', s: 21 }); await a.until(() => p.bot >= 0); a.send({ t: 'act', a: { t: 'hit' } }); await a.until(() => a.no.includes('bot'));
+    await a.until(() => p.table === null, 25_000); expect(a.msgs.some((m) => m.t === 'bot')).toBe(false); expect(p.inPlay).toBe(0); expect(Math.hypot(p.x - c.players.get(a.id)!.x, p.z - z0)).toBeLessThan(4); expect(Math.abs(p.z)).toBeGreaterThan(8); await new Promise((r) => setTimeout(r, 5200)); expect(c.tables.has(T)).toBe(true); // the private table waits too
+    a.send({ t: 'back' }); await a.until(() => a.msgs.some((m) => m.t === 'bot')); expect(a.chips).toBe(10_000 + a.msgs.find((m) => m.t === 'bot').d);
+    a.send({ t: 'goto', table: T }); await a.until(() => p.table?.id === T); a.send({ t: 'goto', game: 'roulette', solo: true }); await a.until(() => a.me()?.table > 0 && a.me().table !== T); a.send({ t: 'away', s: 21 }); await a.until(() => p.table === null); const at = [p.x, p.z];
+    a.ws.close(); await a.until(() => !p.conn); const b = new Bot(); b.cookie = a.cookie; await b.open(); expect([p.x, p.z]).toEqual(at); b.ws.close();
+  }, 45_000);
+  it('puts a page that starts again where its character was, once, and only on the floor', async () => {
+    const a = await new Bot().signup('again1'), p = app.casino.players.get(a.id)!; a.send({ t: 'resume', x: 900, z: 0, ry: 0 }); await a.until(() => a.msgs.some((m) => m.t === 'at')); expect(p.z).toBeGreaterThan(8);
+    a.send({ t: 'resume', x: 2, z: 3, ry: 1 }); await a.until(() => p.x === 2 && p.z === 3); a.send({ t: 'resume', x: 0, z: 5, ry: 1 }); await new Promise((r) => setTimeout(r, 80)); expect(p.x).toBe(2); a.ws.close();
+  });
   it('moves an account to the newest device and keeps its chair through a short disconnect', async () => {
     const a = await new Bot().signup('dev'); a.send({ t: 'goto', game: 'crash' }); await a.until(() => !!a.me()?.table);
     const b = new Bot(); b.cookie = a.cookie; await b.open(); await a.until(() => a.closed === 4001); await b.until(() => !!b.me()?.table); expect(b.me().table).toBe(a.me().table);

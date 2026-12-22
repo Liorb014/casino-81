@@ -29,7 +29,7 @@ export class Poker extends Table {
   rig(cards: number[]) { this.stacked = cards; }
   private after(ms: number, now: number, fn: () => void) { this.until = now + ms; this.step = fn; this.dirty = true; }
   private ready2(): { pid: number; seat: number }[] {
-    return this.seats.flatMap((pid, seat) => (pid !== null && !this.out.has(pid) && this.bank.connected(pid) && this.bank.balance(pid) >= BB ? [{ pid, seat }] : []));
+    return this.seats.flatMap((pid, seat) => (pid !== null && !this.out.has(pid) && !this.bots.has(pid) && this.bank.connected(pid) && this.bank.balance(pid) >= BB ? [{ pid, seat }] : []));
   }
 
   act(pid: number, a: any, now: number) {
@@ -97,11 +97,15 @@ export class Poker extends Table {
     }
     this.after(700, now, () => this.street(this.until));
   }
-  private give(i: number, now: number) {
+  override pending(pid: number) { return this.busy() && this.hand.some((p) => p.pid === pid && !p.folded); }
+  protected override botTurn(pid: number, now: number) { if (this.hand[this.turn]?.pid === pid) this.give(this.turn, now); }
+  private give(i: number, now: number, held = false) {
     this.turn = i; const p = this.hand[i]!;
     if (p.pid === DEALER) return this.after(1100 + this.rng(1200), now, () => this.dealerPlays(p, this.until));
+    if (this.bots.has(p.pid)) return this.after(1300, now, () => this.dealerPlays(p, this.until, true));
     const quick = !this.bank.connected(p.pid) || p.pid === -1;
-    this.after(quick ? 2500 : this.TURN_MS, now, () => {
+    this.after(held ? this.bank.hold!(p.pid) + 1500 : quick ? 2500 : this.TURN_MS, now, () => {
+      if (!held && (this.bank.hold?.(p.pid) ?? 0) > 0) return this.give(i, this.until, true); // away for a moment: the hand waits
       this.out.add(p.pid);
       this.play(p, this.cur > p.bet ? 'fold' : 'check', 0, this.until);
     });
@@ -136,16 +140,17 @@ export class Poker extends Table {
     this.after(this.shown ? 7000 : 3200, now, () => { this.hand = []; this.board = []; this.wins.clear(); this.shown = false; this.phase = 'wait'; this.until = 0; this.step = null; this.round++; this.dirty = true; });
   }
   /** The dealer knows only its own two cards and the board, like any player, and guesses how good they are by trying out what could come. */
-  private dealerPlays(p: P, now: number) {
+  private dealerPlays(p: P, now: number, calm = false) {
     const known = new Set([...p.cards, ...this.board]), rest = Array.from({ length: 52 }, (_, i) => i).filter((c) => !known.has(c)); let win = 0; const N = 90;
     for (let k = 0; k < N; k++) {
       for (let i = 0; i < 7; i++) { const j = i + this.rng(rest.length - i); [rest[i], rest[j]] = [rest[j]!, rest[i]!]; }
       const b = [...this.board, ...rest.slice(2, 7 - this.board.length)], me = score([...p.cards, ...b]), you = score([rest[0]!, rest[1]!, ...b]); win += me > you ? 1 : me === you ? 0.5 : 0;
     }
-    const eq = win / N, pot = this.hand.reduce((a, q) => a + q.put, 0), call = Math.min(this.cur - p.bet, p.stack), odds = call / (pot + call), mood = this.rng(100) / 100, you = this.hand.find((q) => q !== p)!;
+    const eq = (win / N) ** (calm ? Math.max(1, this.live().length - 1) : 1), // for a player who is away: it only calls or folds, and never raises with their chips
+       pot = this.hand.reduce((a, q) => a + q.put, 0), call = Math.min(this.cur - p.bet, p.stack), odds = call / (pot + call), mood = this.rng(100) / 100, you = this.hand.find((q) => q !== p)!;
     const max = p.bet + p.stack, lo = this.cur + this.minRaise, raise = (f: number) => { const v = Math.min(max, Math.max(lo, Math.round((this.cur + (pot + call) * f) / 25) * 25)); return v; };
     let t = 'check', to = 0;
-    if (you.stack > 0 && p.stack > call && (eq > 0.68 ? mood < 0.75 : eq > 0.55 ? mood < 0.3 : mood < 0.08)) { t = 'raise'; to = raise(eq > 0.8 ? 0.9 : 0.55); }
+    if (!calm && you.stack > 0 && p.stack > call && (eq > 0.68 ? mood < 0.75 : eq > 0.55 ? mood < 0.3 : mood < 0.08)) { t = 'raise'; to = raise(eq > 0.8 ? 0.9 : 0.55); }
     else if (call > 0) t = eq + (mood - 0.5) * 0.08 > odds + 0.04 ? 'call' : 'fold';
     try { this.play(p, t, to, now); } catch { this.play(p, call > 0 ? (eq > odds ? 'call' : 'fold') : 'check', 0, now); }
   }

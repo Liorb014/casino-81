@@ -25,14 +25,14 @@ export class View {
   cine = true; private shot = -1;
   /** Seconds left of looking at the player's own character from the front, for a gesture. */
   self = 0;
-  showMe(s: number) { if (this.mode === 'float') return; this.self = s; this.blend(); }
+  showMe(s: number) { if (this.mode === 'float' || this.third) return; this.self = s; this.blend(); }
   get facing() { return this.self > 0 && this.mode !== 'float'; }
   moving = false; seatPitch = -0.4;
   /** How far behind the character the camera is; brought all the way in, it looks through the eyes. */
   orbit = 2.7;
   /** The player sees the character from outside, and can turn around it. */
   get third() { return this.mode === 'eyes' && this.orbit > 0.55 && !this.mirror && !this.drift; }
-  private turn = 0;
+  private turn = 0; /** Behind a seated player the camera turns around a point this far in front of them, at this height, so that they don't hide the game. */ seatAt: [number, number] = [0, 1.36];
   /** While choosing how the character looks, the camera stands in front of it. */
   mirror = false;
   /** Coming in from the street: the character walks through the lobby by itself until a finger takes over. `door` is how far the doors are open. */
@@ -42,7 +42,7 @@ export class View {
   drift = false; private dt = 0;
   places: Record<Game, number> = { blackjack: 4, poker: 2, roulette: 2, wheel: 2, crash: 2, slots: 4 };
   setMode(m: Mode, me?: Body) {
-    if (m === this.mode) return; this.intro = 0;
+    if (m === this.mode && !(m === 'eyes' && !this.third)) return; this.intro = 0; if (m === 'eyes') this.orbit = 2.7;
     if (m === 'float') { this.fly.copy(this.cam.position); this.fly.y = Math.min(3.1, this.fly.y + 0.9); const f = new THREE.Vector3(0, 0, -1).applyQuaternion(this.cam.quaternion); this.fyaw = Math.atan2(f.x, f.z); this.fpitch = -0.3; this.fly.x -= Math.sin(this.fyaw) * 1.2; this.fly.z -= Math.cos(this.fyaw) * 1.2; this.clampFly(); }
     if (m === 'eyes' && me) { this.yaw = me.pub.table ? me.try : this.yaw; this.pitch = me.pub.table ? this.seatPitch : -0.05; }
     this.mode = m; this.pan = { x: 0, y: 0, z: 1 }; this.blend();
@@ -53,6 +53,7 @@ export class View {
     if (this.facing) { this.self = 0; this.blend(); } const s = (2.3 / h) * settings.look;
     if (this.mode === 'close') { this.pan.x = THREE.MathUtils.clamp(this.pan.x + dx * s, -0.9, 0.9); this.pan.y = THREE.MathUtils.clamp(this.pan.y + dy * s, -0.7, 0.7); }
     else if (this.mode === 'float') { this.fyaw += dx * s; this.fpitch = THREE.MathUtils.clamp(this.fpitch + dy * s, -1.45, 1.2); }
+    else if (this.third) { this.yaw -= dx * s; this.pitch = THREE.MathUtils.clamp(this.pitch - dy * s, -1.18, 0.2); } // around the character: the picture turns to where the finger goes, and down lifts the camera
     else { this.yaw += dx * s; this.pitch = THREE.MathUtils.clamp(this.pitch + dy * s, -1.25, 1.2); }
   }
   zoom(f: number) {
@@ -87,8 +88,8 @@ export class View {
   private close(t: TableView, seat: number) {
     const g = t.info.game, W = (x: number, y: number, z: number) => t.world(x, y, z), out = new THREE.Vector3(Math.sin(t.pose.ry), 0, Math.cos(t.pose.ry)), side = new THREE.Vector3(Math.cos(t.pose.ry), 0, -Math.sin(t.pose.ry)), P: THREE.Vector3[] = [], S = t.msg?.s, tall = this.cam.aspect < 0.95; let up = new THREE.Vector3(0, 1, 0), dir: THREE.Vector3, min = 0.7;
     if (g === 'blackjack') {
-      const s = seat >= 0 ? seat : 2, a = tall ? 0 : bjPoint(s, 1).a * 0.45; // Upright, only this hand and its neighbours fit at a size that can be read; the rest is a drag away.
-      for (let i = 0; i < BJ.seats; i++) if (!tall || Math.abs(i - s) <= 1) { const q = bjPoint(i, tall && i !== s ? 1.1 : 1.22); P.push(W(q.x, TOP_Y, q.z)); } P.push(W(-0.2, TOP_Y, -0.55), W(0.2, TOP_Y, -0.55), W(0, TOP_Y + 0.1, -0.5));
+      const own = (S?.spots ?? []).map((q: any, i: number) => (q && q.p === t.meId() ? i : -1)).filter((i: number) => i >= 0) as number[], play = S?.turn && own.includes(S.turn.seat), s = play ? S.turn.seat : seat >= 0 ? seat : 2, a = tall ? 0 : bjPoint(s, 1).a * 0.45; // Upright, only this hand and its neighbours fit at a size that can be read; the rest is a drag away.
+      for (let i = 0; i < BJ.seats; i++) if (!tall || Math.abs(i - s) <= 1 || (!play && own.includes(i))) { const q = bjPoint(i, tall && i !== s ? 1.1 : 1.22); P.push(W(q.x, TOP_Y, q.z)); } P.push(W(-0.2, TOP_Y, -0.55), W(0.2, TOP_Y, -0.55), W(0, TOP_Y + 0.1, -0.5));
       dir = new THREE.Vector3(0, tall ? 1.5 : 1.12, 0).addScaledVector(out, Math.cos(a)).addScaledVector(side, Math.sin(a));
     } else if (g === 'roulette') {
       if (S && S.phase !== 'bet') { for (const [x, z] of [[-0.6, 0], [0.6, 0], [0, 0.6], [0, -0.6]]) P.push(W(RL.wheelX + x!, TOP_Y, z!)); dir = new THREE.Vector3(0, 1.5, 0).add(out); }
@@ -118,7 +119,7 @@ export class View {
 
   /** Behind the character, or wherever around it the finger has turned the camera to. It never goes through a wall. */
   private behind(me: Body, dt: number) {
-    const r = me.p.root.position, sit = me.p.pose === 'sit', cp = THREE.MathUtils.clamp(this.pitch - (sit ? 0.12 : 0.2), -1.3, 0.35), at = new THREE.Vector3(r.x, (sit ? 1.36 : 1.62), r.z), dir = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(cp), Math.sin(cp), Math.cos(this.yaw) * Math.cos(cp)); let d = this.orbit * (sit ? 0.9 : 1);
+    const r = me.p.root.position, sit = me.p.pose === 'sit', cp = THREE.MathUtils.clamp(this.pitch - (sit ? 0.12 : 0.2), -1.3, 0.08), ry = me.p.root.rotation.y, at = new THREE.Vector3(r.x + (sit ? Math.sin(ry) * this.seatAt[0] : 0), sit ? this.seatAt[1] : 1.62, r.z + (sit ? Math.cos(ry) * this.seatAt[0] : 0)), dir = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(cp), Math.sin(cp), Math.cos(this.yaw) * Math.cos(cp)); let d = this.orbit * (sit ? 0.9 : 1);
     for (; d > 0.7; d -= 0.12) { const x = at.x - dir.x * d, z = at.z - dir.z * d, h = this.inside(x, z); if (h && at.y - dir.y * d < h) break; }
     this.turn = this.turn ? (d < this.turn ? d : this.turn + (d - this.turn) * Math.min(1, dt * 4)) : d; this.pos.copy(at).addScaledVector(dir, -this.turn); if (this.pos.y < 0.3) this.pos.y = 0.3; this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(at); this.q.copy(this.want.quaternion); this.eyeY = sit ? 1.5 : 1.68;
     me.p.headYaw = 0; me.p.headPitch = 0; return 62;

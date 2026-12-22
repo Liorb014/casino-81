@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { GAMES, SEATS, entrance, STANDS, WINGS, fromWing, inWing, tablePose, toWorld, walkable, type Game, type Pose } from '../shared/layout.ts';
+import { GAMES, SEATS, entrance, STANDS, WINGS, aisleOf, tablePose, toWorld, walkable, type Game, type Pose } from '../shared/layout.ts';
 import { cleanLook, type Look } from '../shared/look.ts';
 import { BEER_MS, EMOJI, EMOTES, SHOT_MS, SIPS, SMOKE_MS } from '../shared/emotes.ts';
 import type { Store, User } from './store.ts';
@@ -19,8 +19,12 @@ export interface Player {
   id: number; name: string; look: Look; chips: number; inPlay: number;
   x: number; z: number; ry: number; mode: Mode;
   table: Table | null; seat: number; stand: number;
-  conn: Conn | null; goneAt: number;
+  conn: Conn | null; goneAt: number; // goneAt: since when nobody is looking, also with the line still open
+  bot: number; // chips in all when a bot took over the round, or -1
+  kept: number; backAt: number; // the table they were taken from while away, and when they came back
+  told: number | null; // what came of it, until the player is back to hear it
   focus: { x: number; z: number };
+  fresh: boolean; // has just come in from the street
   seen: Set<number>; // players this client knows about
   tables: Map<number, string>; // last table state sent to it
   moved: boolean; info: boolean;
@@ -34,7 +38,9 @@ export interface Player {
 const MAKE = { blackjack: Blackjack, poker: Poker, slots: Slots, roulette: Roulette, wheel: FortuneWheel, crash: Crash };
 const SEE = 34, SEE_MAX = 60, TABLES_NEAR = 24, TABLES_MAX = 6;
 /** How long a chair waits for somebody whose phone lost the connection. */
-export const GRACE_MS = 40_000;
+export const GRACE_MS = 20_000;
+/** After that the character stays beside the table for a while, and is remembered there for longer. */
+const SHOWN_MS = 90_000, KEPT_MS = 30 * 60_000;
 export const REFILL_BELOW = 100, REFILL_TO = 5_000;
 /** The animation itself, and how long the eyes stay red after it. */
 export const LINE_MS = 7_000, RED_MS = 8_000;
@@ -73,7 +79,8 @@ export class Casino implements Bank {
     if (payout !== stake) this.owe(pid, payout - stake);
   }
   balance(pid: number) { return this.players.get(pid)?.chips ?? 0; }
-  connected(pid: number) { return !!this.players.get(pid)?.conn; }
+  connected(pid: number) { const p = this.players.get(pid); return !!p && (p.goneAt ? this.hold(pid) > 0 : !!p.conn); }
+  hold(pid: number) { const p = this.players.get(pid); return p?.goneAt ? Math.max(0, p.goneAt + GRACE_MS - this.now()) : 0; }
   private write(p: Promise<unknown>) {
     const w: Promise<unknown> = p.catch((e) => console.error('[store]', e?.message ?? e)).finally(() => this.writes.delete(w));
     this.writes.add(w);
@@ -113,7 +120,8 @@ export class Casino implements Bank {
       let spare = list.filter((t) => t.solo === null && t.people().length === 0 && !t.busy()).length;
       for (const t of list.slice().reverse()) {
         const empty = t.people().length === 0 && !t.busy();
-        if (!empty) { t.emptySince = 0; continue; }
+        const own = t.solo === null ? undefined : this.players.get(t.solo);
+        if (!empty || (own?.kept === t.id && (own.goneAt || now - own.backAt < 60_000))) { t.emptySince = 0; continue; } // a private table waits for the player who was away
         if (!t.emptySince) t.emptySince = now;
         const extra = t.solo === null && t.idx >= WINGS[g].minTables && spare > 1 && now - t.emptySince > 45_000;
         if (extra || (t.solo !== null && now - t.emptySince > 4_000)) {
@@ -135,12 +143,12 @@ export class Casino implements Bank {
     let p = this.players.get(u.id);
     if (p) {
       if (p.conn) { p.conn.close(4001, 'other_device'); this.social.hangUp(p.id); } // one place at a time: the newest wins
-      p.conn = conn; p.goneAt = 0; p.seen.clear(); p.tables.clear();
+      p.conn = conn; if (p.goneAt) p.backAt = this.now(); p.goneAt = 0; p.fresh = false; p.seen.clear(); p.tables.clear();
     } else {
       const { x, z } = entrance(() => this.rng(1000) / 1000); // from the street, through the lobby
       p = {
         id: u.id, name: u.name, look: cleanLook(u.look), chips: u.chips, inPlay: 0, x, z, ry: Math.PI, mode: 'eyes', table: null, seat: -1, stand: -1,
-        conn, goneAt: 0, focus: { x, z }, seen: new Set(), tables: new Map(), moved: true, info: true, lineAt: 0, bare: false, smoke: 0, smokeAt: 0, ashAt: 0, puffAt: 0, drink: 0, drinkAt: 0, sips: 0, sipAt: 0, fx: [],
+        conn, goneAt: 0, bot: -1, told: null, kept: 0, backAt: 0, fresh: true, focus: { x, z }, seen: new Set(), tables: new Map(), moved: true, info: true, lineAt: 0, bare: false, smoke: 0, smokeAt: 0, ashAt: 0, puffAt: 0, drink: 0, drinkAt: 0, sips: 0, sipAt: 0, fx: [],
       };
       this.players.set(u.id, p);
     }
@@ -148,18 +156,27 @@ export class Casino implements Bank {
     this.send(p, { t: 'hello', v: this.version, me: { ...this.pub(p), chips: p.chips, inPlay: p.inPlay }, online: this.online(), refill: { below: REFILL_BELOW, to: REFILL_TO } });
     this.send(p, this.list());
     this.presence(p);
-    this.tablesFor(p, this.now());
+    this.tablesFor(p, this.now()); this.tell(p);
     this.social.sync(p.id).catch((e) => console.error('[social]', e?.message ?? e));
     return p;
   }
   drop(p: Player, conn: Conn) {
     if (p.conn !== conn) return;
-    p.conn = null; p.goneAt = this.now(); p.info = true; this.social.left(p.id);
+    p.conn = null; p.goneAt ||= this.now(); p.info = true; this.social.left(p.id);
+  }
+  /** Whoever comes back hears how the round that the bot ended for them came out. */
+  private tell(p: Player) { if (p.told === null || !p.conn || p.goneAt) return; this.send(p, { t: 'bot', d: p.told }); p.told = null; }
+  private stepAway(p: Player) { const id = p.table?.id ?? 0; this.getUp(p); p.kept = id; p.backAt = this.now(); }
+  /** Nobody is looking any more: first the chair waits, then a bot ends the round, and then the character stands beside the table. */
+  private absent(p: Player, now: number) {
+    if (p.table) {
+      if (p.bot < 0) { p.bot = p.table.handOver(p.id, now) ? p.chips + p.inPlay : -1; p.info = true; if (p.bot < 0) this.stepAway(p); }
+    } else if (!p.conn && now - p.goneAt > KEPT_MS && p.inPlay === 0 && !this.owed.has(p.id) && !this.sending) this.players.delete(p.id); // chips still on a table keep the player until they are paid
   }
   online() { let n = 0; for (const p of this.players.values()) if (p.conn) n++; return n; }
 
   private pub(p: Player) {
-    return { id: p.id, name: p.name, look: p.look, x: +p.x.toFixed(2), z: +p.z.toFixed(2), ry: +p.ry.toFixed(2), table: p.table?.id ?? 0, seat: p.seat, stand: p.stand, mode: p.mode, away: !p.conn, line: this.lineOf(p), bare: p.bare, smoke: this.smokeOf(p), drink: this.drinkOf(p) };
+    return { id: p.id, name: p.name, look: p.look, x: +p.x.toFixed(2), z: +p.z.toFixed(2), ry: +p.ry.toFixed(2), table: p.table?.id ?? 0, seat: p.seat, stand: p.stand, mode: p.mode, away: !p.conn || p.goneAt > 0, bot: p.bot >= 0, line: this.lineOf(p), bare: p.bare, smoke: this.smokeOf(p), drink: this.drinkOf(p) };
   }
   /** How long ago it started, while it can still be seen. It changes nothing in any game. */
   private lineOf(p: Player) { const e = this.now() - p.lineAt; return e < LINE_MS + RED_MS ? Math.max(1, e) : 0; }
@@ -182,10 +199,9 @@ export class Casino implements Bank {
     const pose = this.seatPose(p)!;
     const now = this.now();
     (t.leave as (pid: number, now?: number) => void).call(t, p.id, now);
-    p.table = null; p.seat = p.stand = -1;
+    p.table = null; p.seat = p.stand = -1; p.kept = 0;
     // Back to the aisle in front of the table.
-    const tp = tablePose(t.game, t.idx), at = inWing(t.game, pose.x, pose.z), side = inWing(t.game, tp.x, tp.z).lat > 0 ? 1.7 : -1.7, q = fromWing(t.game, at.along, side);
-    p.x = q.x; p.z = q.z; p.ry = tp.ry + Math.PI;
+    const q = aisleOf(t.game, t.idx, pose.x, pose.z); p.x = q.x; p.z = q.z; p.ry = q.ry;
     p.info = true; this.listDirty = true;
     if (p.mode === 'close') p.mode = 'eyes';
   }
@@ -208,7 +224,7 @@ export class Casino implements Bank {
     if (t && t === p.table && !m.stand && m.seat === undefined) return;
     // Check the new place before leaving the old one.
     if (t && t !== p.table) {
-      if (m.stand ? !t.stands.includes(null) : Number.isInteger(m.seat) ? t.seats[m.seat] !== null : t.freeSeats() === 0 && t.solo !== p.id) throw new Refuse(m.stand ? 'full' : 'seat_taken');
+      if (m.stand ? !t.stands.includes(null) : Number.isInteger(m.seat) ? !t.seatFree(m.seat) : t.freeSeats() === 0 && t.solo !== p.id) throw new Refuse(m.stand ? 'full' : 'seat_taken');
     }
     this.getUp(p); p.lineAt = 0;
     if (!t) t = this.open(game, p.id);
@@ -226,7 +242,14 @@ export class Casino implements Bank {
   handle(p: Player, m: any) {
     if (this.social.handle(p, m)) return;
     try {
+      if (p.bot >= 0 && ['act', 'goto', 'getup'].includes(m?.t)) throw new Refuse('bot');
       switch (m?.t) {
+        case 'away': { const s = Number(m.s); p.goneAt = this.now() - (s > 0 ? Math.min(3600, s) * 1000 : 0); p.info = true; return; } // the app is in the background, whether or not the line still holds
+        case 'back': if (p.goneAt) { p.goneAt = 0; p.backAt = this.now(); p.info = true; this.tell(p); } return;
+        case 'resume': { // the page was started again: the character goes on from where it was
+          const x = Number(m.x), z = Number(m.z), ry = Number(m.ry); if (p.table || !p.fresh || ![x, z, ry].every(Number.isFinite) || !walkable(x, z, this.places())) { this.send(p, { t: 'at', x: p.x, z: p.z }); return; }
+          p.fresh = false; p.x = x; p.z = z; p.ry = ry % (Math.PI * 2); p.focus = { x, z }; p.info = true; this.send(p, { t: 'at', x, z, ry: p.ry }); return;
+        }
         case 'move': {
           if (p.table || p.mode === 'float' || this.now() - p.lineAt < LINE_MS - 300) return; // the character stays where it is
           const x = Number(m.x), z = Number(m.z), ry = Number(m.ry);
@@ -290,7 +313,7 @@ export class Casino implements Bank {
     const near: [number, Player][] = [];
     for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) for (const q of this.grid.get(gx + i + ',' + (gz + j)) ?? []) {
       const d = Math.hypot(q.x - p.focus.x, q.z - p.focus.z);
-      if (d < SEE && q !== p) near.push([q.table && q.table === p.table ? -1 : d, q]);
+      if (d < SEE && q !== p && (q.conn || q.table || this.now() - q.goneAt < SHOWN_MS)) near.push([q.table && q.table === p.table ? -1 : d, q]);
     }
     if (near.length > SEE_MAX) { near.sort((a, b) => a[0] - b[0]); near.length = SEE_MAX; }
     const add: unknown[] = [], mv: unknown[] = [], now = new Set<number>([p.id]);
@@ -340,9 +363,8 @@ export class Casino implements Bank {
     if (now - this.lastSweep > 1000) {
       this.lastSweep = now;
       for (const p of this.players.values()) {
-        if (p.conn || now - p.goneAt < GRACE_MS) continue;
-        if (p.table) this.getUp(p);
-        if (p.inPlay === 0 && !this.owed.has(p.id) && !this.sending) this.players.delete(p.id); // chips still on a table keep the player until they are paid
+        if (p.bot >= 0 && !(p.table?.pending(p.id) ?? false)) { p.told = p.chips + p.inPlay - p.bot; p.bot = -1; this.stepAway(p); this.tell(p); }
+        if (p.goneAt && now - p.goneAt >= GRACE_MS) this.absent(p, now);
       }
       for (const p of this.players.values()) if ((p.smoke && !this.smokeOf(p)) || (p.drink && !this.drinkOf(p))) p.info = true; // it burned down, or the glass is empty
       this.sweepTables(now);
