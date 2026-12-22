@@ -34,7 +34,7 @@ export function createApp({ store, dist, rng, tickMs = 60 }: AppOptions) {
   const sameSite = (req: IncomingMessage) => {
     const o = req.headers.origin;
     if (!o) return true;
-    try { return new URL(o).host === req.headers.host; } catch { return false; }
+    try { const h = new URL(o).host; return h === req.headers.host || h === process.env['RENDER_EXTERNAL_HOSTNAME']; } catch { return false; }
   };
   const json = (res: ServerResponse, status: number, o: unknown, headers: Record<string, string> = {}) => {
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });

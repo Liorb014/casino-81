@@ -1,3 +1,4 @@
+import { selfCheck } from './check.ts';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.ts';
 import { FileStore, PgStore, type Store } from './store.ts';
@@ -17,3 +18,5 @@ for (const s of ['SIGTERM', 'SIGINT'] as const) process.on(s, () => {
   console.log('[server] stopping');
   app.stop().then(() => process.exit(0));
 });
+// Once the new version has taken over from the old one.
+if (process.env['RENDER_EXTERNAL_URL']) setTimeout(() => void selfCheck(process.env['RENDER_EXTERNAL_URL']!), 60_000).unref();
