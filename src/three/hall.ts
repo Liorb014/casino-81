@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { GAMES, PLAZA, WINGS, WING_HALF, tablePose, wingLength, type Game } from '../../shared/layout.ts';
-import { GAME_COLOR, GAME_NAME, carpet, ceiling, glow, neon, plazaFloor, wall } from './textures.ts';
+import { GAMES, PLAZA_X, PLAZA_Z, WINGS, WING_HALF, wingLength, type Game } from '../../shared/layout.ts';
+import { GAME_COLOR, GAME_NAME, carpet, ceiling, checker, glow, neon, plazaFloor, wall } from './textures.ts';
 
 export const WING_H = 4.6, PLAZA_H = 7.6;
-const FLOOR: Record<Game, [string, string, string]> = { blackjack: ['#10261c', '#1f5a3d', '#8d7434'], roulette: ['#2c0a12', '#7a1b2c', '#97753a'], wheel: ['#1e0f33', '#57308a', '#94743c'], crash: ['#07182a', '#17507c', '#7e7a4a'] };
-const WALL: Record<Game, string> = { blackjack: '#1d4a35', roulette: '#6a1526', wheel: '#43206b', crash: '#123c63' };
+const FLOOR: Record<Game, [string, string, string]> = { blackjack: ['#10261c', '#1f5a3d', '#8d7434'], roulette: ['#2c0a12', '#7a1b2c', '#97753a'], wheel: ['#1e0f33', '#57308a', '#94743c'], crash: ['#07182a', '#17507c', '#7e7a4a'], poker: ['#2a1405', '#8a4a12', '#b98d3e'], slots: ['#2b0722', '#8c1f6b', '#a5803c'] };
+const WALL: Record<Game, string> = { blackjack: '#1d4a35', roulette: '#6a1526', wheel: '#43206b', crash: '#123c63', poker: '#6b3a12', slots: '#6b1450' };
 
 /** The building: a plaza under a high ceiling and four wings. Wings are rebuilt when they get longer. */
 export class Hall {
@@ -35,23 +35,26 @@ export class Hall {
   private tiled(t: THREE.Texture, w: number, h: number, sx: number, sy: number) { const c = t.clone(); c.repeat.set(w / sx, h / sy); c.needsUpdate = true; return c; }
 
   private plaza() {
-    const P = PLAZA, r = this.root;
-    const fl = this.plane(P * 2, P * 2, new THREE.MeshStandardMaterial({ map: plazaFloor(), roughness: 0.22, metalness: 0.05 }), r, 0, 0, 0, -Math.PI / 2, 0); fl.receiveShadow = true;
-    this.plane(P * 2, P * 2, new THREE.MeshStandardMaterial({ map: this.tiled(this.ceil, P * 2, P * 2, 2.2, 2.2), roughness: 0.8, emissive: '#3a2412', emissiveIntensity: 0.35 }), r, 0, PLAZA_H, 0, Math.PI / 2, 0);
+    const X = PLAZA_X, Z = PLAZA_Z, H = PLAZA_H, r = this.root;
+    const fl = this.plane(Z * 2, Z * 2, new THREE.MeshStandardMaterial({ map: plazaFloor(), roughness: 0.22, metalness: 0.05 }), r, 0, 0, 0, -Math.PI / 2, 0); fl.receiveShadow = true;
+    const ck = this.tiled(checker(), X - Z, Z * 2, 2.75, 2.75), side = new THREE.MeshStandardMaterial({ map: ck, roughness: 0.22, metalness: 0.05 });
+    for (const s of [-1, 1]) { const f = this.plane(X - Z, Z * 2, side, r, (s * (X + Z)) / 2, 0, 0, -Math.PI / 2, 0); f.receiveShadow = true; this.plane(12, 12, this.pool('#ffd092', 0.2), r, s * 14, 0.012, 0, -Math.PI / 2, 0); }
+    this.plane(X * 2, Z * 2, new THREE.MeshStandardMaterial({ map: this.tiled(this.ceil, X * 2, Z * 2, 2.2, 2.2), roughness: 0.8, emissive: '#3a2412', emissiveIntensity: 0.35 }), r, 0, H, 0, Math.PI / 2, 0);
     // walls beside the openings, and above them with the game's name
+    const solid = new THREE.MeshStandardMaterial({ map: this.tiled(this.mats.get('roulette')!.wall, 2, 5, 3.4, 5.1), roughness: 0.75 }), dark = new THREE.MeshStandardMaterial({ color: '#1c1013', roughness: 0.6 });
+    for (const s of [-1, 1]) {
+      const ry = s < 0 ? 0 : Math.PI; for (const [x, w] of [[0, 2.6], [-(X + 19.3) / 2, X - 19.3], [(X + 19.3) / 2, X - 19.3]] as const) this.plane(w, H, solid, r, x, H / 2, s * Z, 0, ry);
+      for (const q of [-1, 1]) this.plane(Z - WING_HALF, H, solid, r, s * X, H / 2, q * (WING_HALF + 1), 0, s < 0 ? Math.PI / 2 : -Math.PI / 2);
+    }
     for (const g of GAMES) {
-      const w = WINGS[g], ry = Math.atan2(-w.dx, -w.dz), M = this.mats.get(g)!;
-      const side = new THREE.MeshStandardMaterial({ map: this.tiled(M.wall, 2, 5, 3.4, 5.1), roughness: 0.75 });
-      for (const s of [-1, 1]) this.plane(P - WING_HALF, PLAZA_H, side, r, w.dx * P - w.dz * s * (WING_HALF + 1), PLAZA_H / 2, w.dz * P + w.dx * s * (WING_HALF + 1), 0, ry);
-      this.plane(WING_HALF * 2, PLAZA_H - WING_H, new THREE.MeshStandardMaterial({ color: '#1c1013', roughness: 0.6 }), r, w.dx * P, (PLAZA_H + WING_H) / 2, w.dz * P, 0, ry);
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(WING_HALF * 2, 0.22, 0.3), this.gold); beam.position.set(w.dx * P, WING_H, w.dz * P); beam.rotation.y = ry; r.add(beam);
-      this.plane(8, 2, M.sign, r, w.dx * (P - 0.1), (PLAZA_H + WING_H) / 2 - 0.05, w.dz * (P - 0.1), 0, ry);
-      this.plane(11, 4, M.halo, r, w.dx * (P - 0.06), (PLAZA_H + WING_H) / 2, w.dz * (P - 0.06), 0, ry);
-      for (const y of [WING_H + 0.2, PLAZA_H - 0.25]) { const b = new THREE.Mesh(new THREE.BoxGeometry(WING_HALF * 2 - 0.4, 0.05, 0.05), M.strip); b.position.set(w.dx * (P - 0.12), y, w.dz * (P - 0.12)); b.rotation.y = ry; r.add(b); }
+      const w = WINGS[g], ry = Math.atan2(-w.dx, -w.dz), M = this.mats.get(g)!, at = (o: THREE.Object3D, y: number, back: number) => { o.position.set(w.cx - w.dx * back, y, w.cz - w.dz * back); o.rotation.y = ry; r.add(o); };
+      at(new THREE.Mesh(new THREE.PlaneGeometry(WING_HALF * 2, H - WING_H), dark), (H + WING_H) / 2, 0); at(new THREE.Mesh(new THREE.BoxGeometry(WING_HALF * 2, 0.22, 0.3), this.gold), WING_H, 0);
+      at(new THREE.Mesh(new THREE.PlaneGeometry(8, 2), M.sign), (H + WING_H) / 2 - 0.05, 0.1); at(new THREE.Mesh(new THREE.PlaneGeometry(11, 4), M.halo), (H + WING_H) / 2, 0.06);
+      for (const y of [WING_H + 0.2, H - 0.25]) at(new THREE.Mesh(new THREE.BoxGeometry(WING_HALF * 2 - 0.4, 0.05, 0.05), M.strip), y, 0.12);
     }
     // columns
     const shaft = new THREE.CylinderGeometry(0.34, 0.4, PLAZA_H - 1.1, 20), base = [new THREE.CylinderGeometry(0.56, 0.62, 0.35, 20).translate(0, 0.17, 0), new THREE.TorusGeometry(0.44, 0.07, 8, 24).rotateX(Math.PI / 2).translate(0, 0.42, 0), new THREE.CylinderGeometry(0.62, 0.38, 0.5, 20).translate(0, PLAZA_H - 0.35, 0), new THREE.TorusGeometry(0.39, 0.06, 8, 24).rotateX(Math.PI / 2).translate(0, PLAZA_H - 0.68, 0)];
-    const at: [number, number][] = []; for (const a of [-1, 1]) for (const b of [-1, 1]) at.push([a * (P - 0.55), b * (WING_HALF + 0.45)], [a * (WING_HALF + 0.45), b * (P - 0.55)]);
+const at: [number, number][] = []; for (const a of [-1, 1]) for (const b of [-1, 1]) at.push([a * 0.78, b * (Z - 0.55)], [a * (X - 0.75), b * (Z - 0.62)], [a * (X - 0.55), b * (WING_HALF + 0.42)]);
     const put = (geo: THREE.BufferGeometry, mat: THREE.Material, y: number) => { const m = new THREE.InstancedMesh(geo, mat, at.length), M4 = new THREE.Matrix4(); at.forEach(([x, z], i) => m.setMatrixAt(i, M4.makeTranslation(x, y, z))); m.computeBoundingSphere(); r.add(m); };
     put(shaft, this.marble, PLAZA_H / 2); put(mergeGeometries(base)!, this.gold, 0);
     // the big chandelier
@@ -63,6 +66,8 @@ export class Hall {
     const cr = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.05), new THREE.MeshStandardMaterial({ color: '#fff3da', metalness: 0.1, roughness: 0.02, emissive: '#ffcf87', emissiveIntensity: 0.5 }), pts.length); pts.forEach((p, i) => cr.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p.x * 1.0, p.y - 0.26, p.z).multiply(new THREE.Matrix4().makeScale(0.6, 1.7, 0.6)))); ch.add(cr); this.rings.push(ch);
     const hs = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowT, color: '#ffc877', opacity: 0.5, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })); hs.scale.setScalar(8.5); hs.position.y = PLAZA_H - 1.6; r.add(hs);
     this.plane(17, 17, this.pool('#ffd092', 0.22), r, 0, 0.012, 0, -Math.PI / 2, 0);
+    // smaller lamps over the two ends
+    for (const s of [-1, 1]) { const c = new THREE.Group(); c.position.set(s * 14, H - 1.1, 0); c.scale.setScalar(0.62); c.add(...ch.children.map((o) => o.clone())); r.add(c); const h2 = hs.clone(); h2.scale.setScalar(5.5); h2.position.set(s * 14, H - 1.4, 0); r.add(h2); }
     // the middle of the plaza: two big dice over a round stand
     const st = [new THREE.CylinderGeometry(2.25, 2.35, 0.3, 64).translate(0, 0.15, 0), new THREE.CylinderGeometry(1.75, 1.85, 0.3, 64).translate(0, 0.45, 0), new THREE.CylinderGeometry(1.0, 1.35, 0.5, 48).translate(0, 0.85, 0)];
     const stand = new THREE.Mesh(mergeGeometries(st)!, new THREE.MeshStandardMaterial({ color: '#26161b', roughness: 0.18 })); stand.receiveShadow = true; r.add(stand);
@@ -78,9 +83,9 @@ export class Hall {
   }
 
   private wing(g: Game, len: number) {
-    const G = new THREE.Group(), w = WINGS[g], M = this.mats.get(g)!, L = len - PLAZA, H = WING_H;
+    const G = new THREE.Group(), w = WINGS[g], M = this.mats.get(g)!, L = len, H = WING_H;
     // Built along -z from the plaza's edge, then turned to its side.
-    G.rotation.y = Math.atan2(-w.dx, -w.dz); G.position.set(w.dx * PLAZA, 0, w.dz * PLAZA);
+    G.rotation.y = Math.atan2(-w.dx, -w.dz); G.position.set(w.cx, 0, w.cz);
     const f = this.plane(WING_HALF * 2, L, new THREE.MeshStandardMaterial({ map: this.tiled(M.floor, WING_HALF * 2, L, 2.4, 2.4), roughness: 0.95 }), G, 0, 0, -L / 2, -Math.PI / 2, 0); f.receiveShadow = true;
     this.plane(WING_HALF * 2, L, new THREE.MeshStandardMaterial({ map: this.tiled(this.ceil, WING_HALF * 2, L, 2.25, 2.25), roughness: 0.8, emissive: '#2a1a10', emissiveIntensity: 0.3 }), G, 0, H, -L / 2, Math.PI / 2, 0);
     const wm = new THREE.MeshStandardMaterial({ map: this.tiled(M.wall, L, H, 3.4, H), roughness: 0.72 });
@@ -94,7 +99,7 @@ export class Hall {
     // lamps over the aisle, and light on the floor at each table
     const n = Math.max(1, Math.round(L / 4.2)), fr: THREE.BufferGeometry[] = [], bl: THREE.BufferGeometry[] = [], pl: THREE.BufferGeometry[] = [];
     for (let i = 0; i < n; i++) { const z = -((i + 0.5) * L) / n; fr.push(new THREE.TorusGeometry(0.62, 0.035, 6, 36).rotateX(Math.PI / 2).translate(0, H - 0.62, z), new THREE.CylinderGeometry(0.018, 0.018, 0.62, 6).translate(0, H - 0.31, z)); for (let k = 0; k < 10; k++) { const a = (k * Math.PI) / 5; bl.push(new THREE.SphereGeometry(0.05, 6, 5).translate(Math.cos(a) * 0.62, H - 0.56, z + Math.sin(a) * 0.62)); } pl.push(new THREE.PlaneGeometry(4.8, 4.8).rotateX(-Math.PI / 2).translate(0, 0.011, z)); }
-    const rows = Math.ceil((len - PLAZA) / w.pitch); for (let i = 0; i < rows * 2; i++) { const p = tablePose(g, i), a = p.x * w.dx + p.z * w.dz - PLAZA; if (a < L) pl.push(new THREE.PlaneGeometry(7.4, 7.4).rotateX(-Math.PI / 2).translate((i & 1 ? 1 : -1) * w.lateral, 0.013, -a)); }
+    for (let a = w.first; a < L; a += w.pitch) for (const x of [-1, 1]) pl.push(new THREE.PlaneGeometry(7.4, 7.4).rotateX(-Math.PI / 2).translate(x * w.lateral, 0.013, -a));
     G.add(new THREE.Mesh(mergeGeometries(fr)!, this.gold), new THREE.Mesh(mergeGeometries(bl)!, this.bulb), new THREE.Mesh(mergeGeometries(pl)!, M.pool));
     return G;
   }

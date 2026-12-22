@@ -1,14 +1,21 @@
 import * as THREE from 'three';
 import { SEATS, STANDS, tablePose, toWorld, walkPath, type Game } from '../../shared/layout.ts';
+import { t } from '../i18n.ts';
+import { settings } from '../settings.ts';
+import { sound } from '../sound.ts';
+import type { Spot } from './line.ts';
 import type { Pub } from '../net.ts';
 import { Person } from './people.ts';
 import { dropLabel, label } from './textures.ts';
 
 const wrap = (a: number) => ((a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+/** Where a line goes: on the rim of the table nearest to the player, or on a small table for somebody standing. */
+const rim = (y: number, z = 0.42): Spot => ({ y, z, table: false });
+const EDGE: Record<Game | 'none', Spot> = { blackjack: rim(0.976), poker: rim(0.979), roulette: rim(0.975), wheel: rim(0.968), crash: rim(0.968), slots: rim(0.932, 0.46), none: { y: 1.05, z: 0.4, table: true } };
 export interface Body { pub: Pub; p: Person; tag: THREE.Sprite | null; key: string; path: { x: number; z: number }[]; pace: number; tx: number; tz: number; try: number; seated: boolean; yaw: number }
 /** Everybody in sight: who they are, where they walk, and the name over their head. */
 export class Crowd {
-  root = new THREE.Group();
+  root = new THREE.Group(); private ear = new THREE.Vector3();
   all = new Map<number, Body>();
   constructor(private tableOf: (id: number) => { game: Game; idx: number } | undefined) {}
   get(id: number) { return this.all.get(id)?.p; }
@@ -21,17 +28,18 @@ export class Crowd {
       if (o.table !== m.table || o.seat !== m.seat || o.stand !== m.stand) this.settle(b, false);
       else if (!m.table && !me) { b.tx = m.x; b.tz = m.z; b.try = m.ry; }
     }
-    const k = m.name + m.mode + m.away; if (k !== b.key) { b.key = k; dropLabel(b.tag); b.tag = label([{ s: m.name + (m.away ? ' · מתחבר מחדש' : m.mode === 'float' ? ' · משוטט' : ''), size: 40, color: m.away ? '#aaa' : '#fff' }], { h: 0.13 }); b.tag.visible = false; this.root.add(b.tag); }
+    if (m.line && settings.lines && !b.path.length) { const T = m.table ? this.tableOf(m.table) : undefined; b.p.startLine(m.line / 1000, T && m.seat >= 0 ? EDGE[T.game] : EDGE.none, (n) => { if (me || b!.p.root.position.distanceTo(this.ear) < 4) sound[n](); }); } else if (!m.line) b.p.stopLine();
+    const k = m.name + m.mode + m.away; if (k !== b.key) { b.key = k; dropLabel(b.tag); b.tag = label([{ s: m.name + (m.away ? t(' · מתחבר מחדש') : m.mode === 'float' ? t(' · משוטט') : ''), size: 40, color: m.away ? '#aaa' : '#fff' }], { h: 0.13 }); b.tag.visible = false; this.root.add(b.tag); }
     return b;
   }
   /** The person took a chair, changed chairs or got up. */
   private settle(b: Body, now: boolean) {
-    const m = b.pub, t = m.table ? this.tableOf(m.table) : undefined, r = b.p.root;
+    const m = b.pub, T = m.table ? this.tableOf(m.table) : undefined, r = b.p.root;
     b.seated = false;
-    if (m.table && !t) { this.later(b); }
-    if (t) {
-      const s = m.seat >= 0 ? SEATS[t.game][m.seat]! : STANDS[m.stand]!, tp = tablePose(t.game, t.idx), w = toWorld(tp, s.x, s.z, s.ry);
-      b.tx = w.x; b.tz = w.z; b.try = w.ry; b.path = now ? [] : walkPath({ x: r.position.x, z: r.position.z, ry: 0 }, t.game, t.idx, s);
+    if (m.table && !T) { this.later(b); }
+    if (T) {
+      const s = m.seat >= 0 ? SEATS[T.game][m.seat]! : STANDS[m.stand]!, tp = tablePose(T.game, T.idx), w = toWorld(tp, s.x, s.z, s.ry);
+      b.tx = w.x; b.tz = w.z; b.try = w.ry; b.path = now ? [] : walkPath({ x: r.position.x, z: r.position.z, ry: 0 }, T.game, T.idx, s);
     } else { b.tx = m.x; b.tz = m.z; b.try = m.ry; b.path = now ? [] : [{ x: m.x, z: m.z }]; }
     let L = 0, x = r.position.x, z = r.position.z; for (const q of b.path) { L += Math.hypot(q.x - x, q.z - z); x = q.x; z = q.z; } b.pace = Math.max(2.4, L / 2.6);
     if (now) { r.position.set(b.tx, 0, b.tz); r.rotation.y = b.try; }
@@ -58,12 +66,12 @@ export class Crowd {
       if (!(isMe && !b.pub.table && !b.path.length)) r.rotation.y += wrap(face - r.rotation.y) * Math.min(1, dt * 9);
       if (b.pub.table && !b.path.length && !isMe) b.p.headYaw = THREE.MathUtils.clamp(wrap(b.pub.ry - b.try), -1.2, 1.2); else if (!isMe) b.p.headYaw = 0;
       sp.center.set(r.position.x, 0.9, r.position.z); // Close to the wheel or the screen, the backs of the people in front don't get in the way.
-      const seen = (isMe || frustum.intersectsSphere(sp)) && !(clear && b.pub.table === close);
+      const seen = (isMe || frustum.intersectsSphere(sp)) && (!(clear && b.pub.table === close) || (isMe && this.cine));
       r.visible = seen; b.p.setLod(d > 7 || i > 14);
       if (seen && (d < 22 || (i + this.frame) % 3 === 0)) b.p.update(dt * (d < 22 ? 1 : 3));
-      if (b.tag) { b.tag.visible = seen && !isMe && d < 13 && d > 0.6 && b.pub.table !== close; if (b.tag.visible) { r.updateWorldMatrix(true, true); b.p.headTop(b.tag.position); const k = Math.max(0.75, Math.min(1.7, d / 4)) * 0.13, a = b.tag.scale.x / b.tag.scale.y; b.tag.scale.set(k * a, k, 1); } }
+      if (b.tag) { b.tag.visible = settings.names && seen && !isMe && d < 13 && d > 0.6 && b.pub.table !== close; if (b.tag.visible) { r.updateWorldMatrix(true, true); b.p.headTop(b.tag.position); const k = Math.max(0.75, Math.min(1.7, d / 4)) * 0.13, a = b.tag.scale.x / b.tag.scale.y; b.tag.scale.set(k * a, k, 1); } }
     });
-    this.frame++;
+    this.frame++; this.ear.copy(cam);
   }
-  private frame = 0;
+  private frame = 0; /** The camera is showing the player's own character. */ cine = false;
 }

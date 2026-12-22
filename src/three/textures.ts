@@ -1,13 +1,15 @@
 import * as THREE from 'three';
 import { RANKS, SUITS, rankOf, suitOf } from '../../shared/cards.ts';
-import { BJ, RL, bjPoint, type Game } from '../../shared/layout.ts';
+import { t } from '../i18n.ts';
+import { SLOT_PAYS, STRIP, type SlotSym } from '../../shared/slots.ts';
+import { BJ, PK, RL, bjPoint, pkPoint, type Game } from '../../shared/layout.ts';
 import { WHEEL_ORDER, colorOf } from '../../shared/roulette.ts';
 import { PAYS, SLICES, SYMBOLS, SYM_COLOR, type Sym } from '../../shared/wheel.ts';
 
 export const FONT = '"Rubik Variable", Rubik, Arial, sans-serif';
 export const GOLD = '#d8b25c';
-export const GAME_COLOR: Record<Game, string> = { blackjack: '#2ee08a', roulette: '#ff4d5e', wheel: '#c77dff', crash: '#3cc8ff' };
-export const GAME_NAME: Record<Game, string> = { blackjack: "בלאק ג'ק", roulette: 'רולטה', wheel: 'גלגל המזל', crash: '81x on crash' };
+export const GAME_COLOR: Record<Game, string> = { blackjack: '#2ee08a', poker: '#ffa03c', roulette: '#ff4d5e', wheel: '#c77dff', crash: '#3cc8ff', slots: '#ff5fc8' };
+export const GAME_NAME: Record<Game, string> = { blackjack: t("בלאק ג'ק"), poker: t('פוקר'), roulette: t('רולטה'), wheel: t('גלגל המזל'), crash: '81x on crash', slots: t('מכונת מזל') };
 
 let anis = 4, half = false;
 export function textureQuality(maxAniso: number, low: boolean) { anis = low ? Math.min(4, maxAniso) : Math.min(8, maxAniso); half = low; }
@@ -66,6 +68,8 @@ export const plazaFloor = () => tex(2048, 2048, (c, w) => {
   ring(330, GOLD); ring(318, '#1b1518');
   const r = rnd(9); c.globalAlpha = 0.05; for (let i = 0; i < 260; i++) { c.beginPath(); let x = (r() - 0.5) * w, y = (r() - 0.5) * w; c.moveTo(x, y); for (let k = 0; k < 6; k++) { x += (r() - 0.5) * 160; y += (r() - 0.5) * 160; c.lineTo(x, y); } c.strokeStyle = r() < 0.5 ? '#fff' : '#000'; c.lineWidth = 1 + r() * 3; c.stroke(); } c.globalAlpha = 1;
 });
+/** Two by two marble tiles, for the ends of the plaza. */
+export const checker = () => tex(256, 256, (c) => { for (const i of [0, 1]) for (const j of [0, 1]) { c.fillStyle = (i + j) & 1 ? '#2a2022' : '#e6ddcf'; c.fillRect(i * 128, j * 128, 128, 128); } }, { repeat: true });
 export const wall = (hue: string) => tex(512, 768, (c, w, h) => {
   c.fillStyle = hue; c.fillRect(0, 0, w, h);
   c.globalAlpha = 0.2; for (let y = 0; y < 9; y++) for (let x = 0; x < 6; x++) text(c, '⚜', x * 96 + (y & 1 ? 48 : 0), y * 58 + 20, 52, '#e8c878', 400); c.globalAlpha = 1;
@@ -180,7 +184,7 @@ export const rlTop = () => top(-RL.halfL, -RL.halfW, RL.halfL * 2, RL.halfW * 2,
   for (let i = 0; i < 12; i++) for (let r = 0; r < 3; r++) { const n = i * 3 + 3 - r; cell(i, r, 1, 1, F[colorOf(n) as 'red']); ftext(c, String(n), X(i + 0.5), Z(r + 0.5), 0.092, '#fff'); }
   for (let r = 0; r < 3; r++) { cell(12, r, 1, 1, null); ftext(c, '2:1', X(12.5), Z(r + 0.5), 0.066, '#f3d27e'); }
   ['1-12', '13-24', '25-36'].forEach((s, i) => { cell(i * 4, 3, 4, 1, null); ftext(c, s, X(i * 4 + 2), Z(3.5), 0.085, '#f3d27e'); });
-  ['1-18', 'זוגי', '', '', 'אי זוגי', '19-36'].forEach((s, i) => { cell(i * 2, 4, 2, 1, i === 2 ? F.red : i === 3 ? F.black : null); if (s) ftext(c, s, X(i * 2 + 1), Z(4.5), 0.078, '#f3d27e'); else { c.save(); c.translate(X(i * 2 + 1), Z(4.5)); c.rotate(Math.PI / 4); c.fillStyle = 'rgba(255,255,255,.18)'; c.fillRect(-0.045, -0.045, 0.09, 0.09); c.restore(); } });
+  ['1-18', t('זוגי'), '', '', t('אי זוגי'), '19-36'].forEach((s, i) => { cell(i * 2, 4, 2, 1, i === 2 ? F.red : i === 3 ? F.black : null); if (s) ftext(c, s, X(i * 2 + 1), Z(4.5), 0.078, '#f3d27e'); else { c.save(); c.translate(X(i * 2 + 1), Z(4.5)); c.rotate(Math.PI / 4); c.fillStyle = 'rgba(255,255,255,.18)'; c.fillRect(-0.045, -0.045, 0.09, 0.09); c.restore(); } });
 });
 /** The counter in front of the wheel of fortune: seven fields along an arc. */
 export const ARC = { cz: -1.15, r0: 1.42, r1: 2.12, step: (17.5 * Math.PI) / 180, betR: 1.80 };
@@ -190,7 +194,7 @@ export const wheelTop = () => top(-2.0, -0.6, 4.0, 1.62, 480, (c) => {
   SYMBOLS.forEach((s, i) => {
     const a = (i - 3) * ARC.step; c.save(); c.translate(0, ARC.cz); c.rotate(-a);
     c.beginPath(); const h = ARC.step * 0.46, A = Math.PI / 2; c.arc(0, 0, 2.02, A - h, A + h); c.arc(0, 0, 1.5, A + h, A - h, true); c.closePath(); c.fillStyle = SYM_COLOR[s]; c.fill(); c.lineWidth = 0.008; c.strokeStyle = '#f3d27e'; c.stroke();
-    const dark = s === 'crown' || s === '1'; ftext(c, SYM_ICON[s], 0, 1.60, 0.15, dark ? '#1a1206' : '#fff'); ftext(c, `פי ${PAYS[s]}`, 0, 1.965, 0.062, dark ? '#1a1206' : '#ffe9b0');
+    const dark = s === 'crown' || s === '1'; ftext(c, SYM_ICON[s], 0, 1.60, 0.15, dark ? '#1a1206' : '#fff'); ftext(c, t('פי {0}', PAYS[s]), 0, 1.965, 0.062, dark ? '#1a1206' : '#ffe9b0');
     c.beginPath(); c.arc(0, ARC.betR, 0.085, 0, 7); c.fillStyle = 'rgba(0,0,0,.25)'; c.fill(); c.lineWidth = 0.004; c.strokeStyle = 'rgba(255,255,255,.6)'; c.stroke(); c.restore();
   });
 });
@@ -199,6 +203,26 @@ export const crashTop = () => top(-2.0, -0.6, 4.0, 1.62, 420, (c) => {
   for (const r of [1.5, 2.02]) { c.beginPath(); c.arc(0, ARC.cz, r, 0.4, Math.PI - 0.4); c.stroke(); }
   for (let i = 0; i < 7; i++) { const a = (i - 3) * ARC.step; c.save(); c.translate(0, ARC.cz); c.rotate(-a); c.beginPath(); c.arc(0, ARC.betR, 0.1, 0, 7); c.fillStyle = 'rgba(60,200,255,.12)'; c.fill(); c.strokeStyle = '#3cc8ff'; c.lineWidth = 0.007; c.stroke(); ftext(c, '81x', 0, 1.585, 0.085, '#7fe0ff'); c.restore(); }
 });
+export const pkTop = () => top(-PK.a - 0.05, -PK.b - 0.05, PK.a * 2 + 0.1, PK.b * 2 + 0.1, 560, (c) => {
+  felt(c, -PK.a - 0.05, -PK.b - 0.05, PK.a * 2 + 0.1, PK.b * 2 + 0.1, '#8a2433', '#3a0a14');
+  c.strokeStyle = 'rgba(240,206,120,.85)'; c.lineWidth = 0.007; c.beginPath(); c.ellipse(0, 0, PK.a * 0.63, PK.b * 0.52, 0, 0, 7); c.stroke();
+  ftext(c, "TEXAS HOLD'EM", 0, -0.4, 0.075, 'rgba(243,210,126,.75)');
+  for (let i = 0; i < 6; i++) { const p = pkPoint(i, 0.27); c.save(); c.translate(p.x, p.z); c.rotate(-p.a); c.lineWidth = 0.004; c.strokeStyle = 'rgba(255,255,255,.3)'; c.beginPath(); c.roundRect(-0.115, -0.075, 0.23, 0.15, 0.012); c.stroke(); c.restore(); }
+});
+/** The strip around each reel of a slot machine, one picture for each stop. */
+const symbol = (c: CanvasRenderingContext2D, s: SlotSym) => { // drawn around 0,0 in a box of about 200 by 110
+  const ball = (x: number, y: number, r: number, a: string, b: string) => { const g = c.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r); g.addColorStop(0, '#fff'); g.addColorStop(0.22, a); g.addColorStop(1, b); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); };
+  if (s === 'cherry') { c.strokeStyle = '#2f7d2f'; c.lineWidth = 5; c.beginPath(); c.moveTo(-24, 14); c.quadraticCurveTo(-8, -30, 16, -44); c.moveTo(26, 18); c.quadraticCurveTo(24, -18, 16, -44); c.stroke(); c.fillStyle = '#3f9d3f'; c.beginPath(); c.ellipse(36, -40, 20, 9, 0.3, 0, 7); c.fill(); ball(-26, 24, 24, '#ff5a6a', '#8d0b1e'); ball(28, 26, 24, '#ff5a6a', '#8d0b1e'); }
+  else if (s === 'lemon') { c.save(); c.rotate(-0.35); c.scale(1.35, 1); ball(0, 0, 36, '#ffe95a', '#d69a08'); c.beginPath(); c.ellipse(36, 0, 9, 7, 0, 0, 7); c.fillStyle = '#d9a514'; c.fill(); c.restore(); }
+  else if (s === 'bell') { c.fillStyle = '#c98512'; c.beginPath(); c.arc(0, 38, 11, 0, 7); c.fill(); const g = c.createLinearGradient(-44, 0, 44, 0); g.addColorStop(0, '#b8790e'); g.addColorStop(0.4, '#ffe58a'); g.addColorStop(1, '#a5660a'); c.fillStyle = g; c.beginPath(); c.moveTo(-46, 32); c.quadraticCurveTo(-26, 12, -26, -12); c.quadraticCurveTo(-24, -46, 0, -46); c.quadraticCurveTo(24, -46, 26, -12); c.quadraticCurveTo(26, 12, 46, 32); c.closePath(); c.fill(); }
+  else if (s === 'bar') { c.fillStyle = '#15161c'; c.beginPath(); c.roundRect(-82, -30, 164, 60, 10); c.fill(); c.lineWidth = 5; c.strokeStyle = '#d8b25c'; c.stroke(); text(c, 'BAR', 0, 3, 48, '#ffe9b0', 900); }
+  else if (s === 'seven') { c.lineJoin = 'round'; c.font = `900 104px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 12; c.strokeStyle = '#ffd76a'; c.strokeText('7', 0, 6); c.fillStyle = '#d0122c'; c.fillText('7', 0, 6); }
+  else { ball(0, 0, 50, '#b0203c', '#5c0a1c'); c.lineWidth = 6; c.strokeStyle = '#e8c878'; c.setLineDash([14, 9]); c.beginPath(); c.arc(0, 0, 45, 0, 7); c.stroke(); c.setLineDash([]); text(c, '81', 0, 3, 50, '#ffe9b0', 900); }
+};
+export const reelStrip = () => { const n = STRIP.length, t = tex(224, 128 * n, (c) => { const g = c.createLinearGradient(0, 0, 224, 0); g.addColorStop(0, '#cfc6b4'); g.addColorStop(0.2, '#fffdf6'); g.addColorStop(0.8, '#fffdf6'); g.addColorStop(1, '#cfc6b4'); c.fillStyle = g; c.fillRect(0, 0, 224, 128 * n); STRIP.forEach((s, i) => { c.save(); c.translate(112, 128 * (i + 0.5)); symbol(c, s); c.restore(); c.fillStyle = 'rgba(0,0,0,.12)'; c.fillRect(0, 128 * i, 224, 2); }); }); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
+export const payGlass = () => tex(512, 384, (c, w, h) => { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, '#5c0d3f'); g.addColorStop(1, '#1d0318'); c.fillStyle = g; c.fillRect(0, 0, w, h); c.strokeStyle = GOLD; c.lineWidth = 8; c.strokeRect(6, 6, w - 12, h - 12); (Object.keys(SLOT_PAYS) as SlotSym[]).forEach((s, i) => { const x = i % 2 ? 380 : 126, y = 74 + Math.floor(i / 2) * 116; c.save(); c.translate(x - 46, y); c.scale(0.68, 0.68); symbol(c, s); c.restore(); text(c, 'x' + SLOT_PAYS[s], x + 62, y + 3, 44, '#ffe9b0', 800); }); });
+export const slotArt = () => tex(672, 230, (c, w, h) => { const g = c.createLinearGradient(0, 0, w, 0); g.addColorStop(0, '#2b0722'); g.addColorStop(0.5, '#8c1457'); g.addColorStop(1, '#2b0722'); c.fillStyle = g; c.fillRect(0, 0, w, h); c.strokeStyle = GOLD; c.lineWidth = 7; c.strokeRect(5, 5, w - 10, h - 10); for (const [x, r] of [[110, -0.25], [w - 110, 0.25]] as const) { c.save(); c.translate(x, h / 2); c.rotate(r); symbol(c, 'logo'); c.restore(); } c.shadowColor = '#ff5fc8'; c.shadowBlur = 24; text(c, 'CASINO', w / 2, h / 2 - 34, 62, '#ffe9b0', 900); text(c, 'LUCKY 81', w / 2, h / 2 + 34, 52, '#fff', 800); });
+export const topper = () => tex(512, 224, (c, w, h) => { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, '#ff5fc8'); g.addColorStop(1, '#7a0f58'); c.fillStyle = g; c.fillRect(0, 0, w, h); c.save(); c.translate(w / 2, h / 2); for (let i = 0; i < 24; i++) { c.rotate(Math.PI / 12); c.fillStyle = i % 2 ? 'rgba(255,230,140,.28)' : 'rgba(255,255,255,.05)'; c.beginPath(); c.moveTo(0, 0); c.lineTo(-44, -340); c.lineTo(44, -340); c.fill(); } c.restore(); c.font = `900 150px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round'; c.lineWidth = 18; c.strokeStyle = '#5a0a3e'; c.strokeText('81', w / 2, h / 2 + 8); const q = c.createLinearGradient(0, 40, 0, 190); q.addColorStop(0, '#fff6d0'); q.addColorStop(1, '#f0b437'); c.fillStyle = q; c.fillText('81', w / 2, h / 2 + 8); });
 export const wheelFace = () => tex(1536, 1536, (c, w) => {
   const m = w / 2, n = SLICES.length; c.translate(m, m); c.beginPath(); c.arc(0, 0, m - 2, 0, 7); c.fillStyle = '#3a200f'; c.fill();
   SLICES.forEach((s, i) => {

@@ -1,23 +1,51 @@
-/** Small sounds made in the browser, so there is nothing to download. */
-let ctx: AudioContext | null = null, out: GainNode | null = null, noiseBuf: AudioBuffer | null = null;
-export let muted = localStorage.getItem('mute') === '1';
-export function setMuted(m: boolean) { muted = m; localStorage.setItem('mute', m ? '1' : '0'); if (out) out.gain.value = m ? 0 : 0.5; }
+import { settings } from './settings.ts';
+/** Sounds and music made in the browser, so there is nothing to download. */
+let ctx: AudioContext | null = null, fx: GainNode, music: GainNode, noiseBuf: AudioBuffer, timer = 0;
+export function volumes() { if (!ctx) return; const t = ctx.currentTime; fx.gain.setTargetAtTime(settings.fx * 0.7, t, 0.05); music.gain.setTargetAtTime(settings.music * 0.55, t, 0.15); if (settings.music > 0) band(); }
 /** Browsers allow sound only after a tap. */
 export function wake() {
-  if (!ctx) { ctx = new AudioContext(); out = ctx.createGain(); out.gain.value = muted ? 0 : 0.5; out.connect(ctx.destination); noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
-  if (ctx.state === 'suspended') void ctx.resume();
+  if (!ctx) {
+    ctx = new AudioContext(); const squash = ctx.createDynamicsCompressor(); squash.connect(ctx.destination); fx = ctx.createGain(); music = ctx.createGain(); fx.gain.value = music.gain.value = 0; fx.connect(squash); music.connect(squash);
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; volumes();
+  }
+  if (ctx.state !== 'running' && !document.hidden) void ctx.resume();
 }
-function tone(f: number, t: number, d: number, v: number, type: OscillatorType = 'sine', f2 = f) { if (!ctx || muted) return; const o = ctx.createOscillator(), g = ctx.createGain(), a = ctx.currentTime + t; o.type = type; o.frequency.setValueAtTime(f, a); o.frequency.exponentialRampToValueAtTime(Math.max(20, f2), a + d); g.gain.setValueAtTime(0, a); g.gain.linearRampToValueAtTime(v, a + 0.006); g.gain.exponentialRampToValueAtTime(0.0008, a + d); o.connect(g).connect(out!); o.start(a); o.stop(a + d + 0.02); }
-function hiss(t: number, d: number, v: number, f: number, q = 1, f2 = f) { if (!ctx || muted) return; const s = ctx.createBufferSource(), b = ctx.createBiquadFilter(), g = ctx.createGain(), a = ctx.currentTime + t; s.buffer = noiseBuf; b.type = 'bandpass'; b.Q.value = q; b.frequency.setValueAtTime(f, a); b.frequency.exponentialRampToValueAtTime(f2, a + d); g.gain.setValueAtTime(v, a); g.gain.exponentialRampToValueAtTime(0.0008, a + d); s.connect(b).connect(g).connect(out!); s.start(a, Math.random() * 0.5); s.stop(a + d); }
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (!ctx) return; if (document.hidden) void ctx.suspend(); else void ctx.resume(); });
+
+function tone(f: number, t: number, d: number, v: number, type: OscillatorType = 'sine', f2 = f, out: AudioNode = fx) { if (!ctx || (out === fx && !settings.fx)) return; const o = ctx.createOscillator(), g = ctx.createGain(), a = ctx.currentTime + t; o.type = type; o.frequency.setValueAtTime(f, a); if (f2 !== f) o.frequency.exponentialRampToValueAtTime(Math.max(20, f2), a + d); g.gain.setValueAtTime(0, a); g.gain.linearRampToValueAtTime(v, a + 0.006); g.gain.exponentialRampToValueAtTime(0.0008, a + d); o.connect(g).connect(out); o.start(a); o.stop(a + d + 0.02); }
+function hiss(t: number, d: number, v: number, f: number, q = 1, f2 = f, out: AudioNode = fx) { if (!ctx || (out === fx && !settings.fx)) return; const s = ctx.createBufferSource(), b = ctx.createBiquadFilter(), g = ctx.createGain(), a = ctx.currentTime + t; s.buffer = noiseBuf; b.type = 'bandpass'; b.Q.value = q; b.frequency.setValueAtTime(f, a); if (f2 !== f) b.frequency.exponentialRampToValueAtTime(f2, a + d); g.gain.setValueAtTime(v, a); g.gain.exponentialRampToValueAtTime(0.0008, a + d); s.connect(b).connect(g).connect(out); s.start(a, Math.random() * 0.4); s.stop(a + d); }
 export const sound = {
   chip(on: boolean) { if (!on) return; tone(2900, 0, 0.05, 0.12, 'triangle'); tone(3700, 0.045, 0.06, 0.1, 'triangle'); hiss(0, 0.03, 0.12, 5200); },
   card(on: boolean) { if (on) hiss(0, 0.13, 0.22, 2400, 0.8, 5200); },
   tick(on: boolean) { if (on) { tone(1500, 0, 0.025, 0.09, 'square'); hiss(0, 0.02, 0.1, 3600); } },
   spin(on: boolean) { if (on) hiss(0, 1.6, 0.1, 500, 0.6, 1500); },
   win() { [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.09, 0.35, 0.15, 'triangle')); hiss(0.1, 0.4, 0.05, 7000); },
+  jackpot() { for (let k = 0; k < 14; k++) tone([784, 988, 1175, 1568][k % 4]!, k * 0.08, 0.22, 0.14, 'triangle'); },
   lose() { tone(330, 0, 0.25, 0.1, 'triangle', 247); tone(247, 0.17, 0.35, 0.09, 'triangle', 185); },
   launch(on: boolean) { if (on) hiss(0, 2.2, 0.28, 180, 0.5, 900); },
   boom(on: boolean) { if (on) { hiss(0, 1, 0.55, 420, 0.4, 60); tone(110, 0, 0.7, 0.35, 'sine', 32); } },
   turn() { tone(880, 0, 0.12, 0.12); tone(1175, 0.11, 0.2, 0.12); },
   tap() { tone(700, 0, 0.03, 0.05, 'triangle'); },
+  lever() { hiss(0, 0.12, 0.3, 900, 1.2, 300); tone(190, 0.04, 0.16, 0.18, 'square', 90); },
+  reel() { tone(240, 0, 0.09, 0.2, 'square', 130); hiss(0, 0.05, 0.25, 1500); },
+  chop() { tone(1250, 0, 0.022, 0.05, 'square'); hiss(0, 0.045, 0.2, 5200, 1.5); },
+  sniff() { hiss(0, 0.95, 0.42, 1700, 0.7, 4200); hiss(1.15, 0.22, 0.32, 2600, 0.9, 4600); },
 };
+
+// ---- the band: a slow lounge tune over eight bars, with a different melody every time around
+const hz = (n: number) => 440 * 2 ** ((n - 69) / 12), BEAT = 60 / 92;
+// root of the bass, notes of the chord, notes that fit the melody
+const BARS: [number, number[], number[]][] = [
+  [45, [60, 64, 67, 71], [69, 71, 72, 74, 76, 79]], [38, [60, 65, 69, 72], [69, 72, 74, 76, 77]], [43, [59, 62, 65, 69], [67, 69, 71, 74, 77]], [36, [59, 64, 67, 71], [67, 71, 72, 74, 76]],
+  [41, [60, 64, 69, 72], [69, 72, 76, 77, 81]], [47, [57, 62, 65, 69], [65, 69, 71, 74, 77]], [40, [56, 62, 64, 71], [68, 71, 74, 76, 80]], [45, [60, 64, 67, 72], [69, 72, 74, 76]],
+];
+let bar = 0, nextAt = 0;
+function band() { if (timer || !ctx) return; nextAt = ctx.currentTime + 0.1; timer = window.setInterval(() => { if (!ctx || ctx.state !== 'running') return; if (settings.music <= 0) { clearInterval(timer); timer = 0; return; } if (nextAt < ctx.currentTime) nextAt = ctx.currentTime + 0.05; while (nextAt < ctx.currentTime + 1.2) { play(bar++ % BARS.length, nextAt - ctx.currentTime); nextAt += BEAT * 4; } }, 400); }
+function keys(n: number, t: number, d: number, v: number) { tone(hz(n), t, d, v, 'sine', hz(n), music); tone(hz(n) * 2, t, d * 0.5, v * 0.22, 'sine', hz(n) * 2, music); tone(hz(n) * 4, t, 0.09, v * 0.13, 'sine', hz(n) * 4, music); }
+function play(i: number, t: number) {
+  const [root, chord, scale] = BARS[i]!, to = BARS[(i + 1) % BARS.length]![0], swing = BEAT * 0.66;
+  [root, root + 7, root + 12, to + (Math.random() < 0.5 ? 1 : -1)].forEach((n, k) => { tone(hz(n), t + k * BEAT, BEAT * 0.95, 0.34, 'triangle', hz(n), music); });
+  for (const b of i % 2 ? [0, 1.66] : [0.66, 2.66]) chord.forEach((n, k) => keys(n, t + b * BEAT + k * 0.012, BEAT * 1.5, 0.06));
+  for (let b = 0; b < 4; b++) { hiss(t + b * BEAT, 0.16, 0.05, 8200, 0.8, 8200, music); if (b % 2) { hiss(t + b * BEAT + swing, 0.09, 0.032, 8800, 0.8, 8800, music); hiss(t + b * BEAT, 0.12, 0.05, 2300, 0.6, 1800, music); } }
+  if (Math.random() < 0.7) { let k = Math.floor(Math.random() * scale.length); for (let b = Math.random() < 0.5 ? 0 : 1; b < 4; b++) { if (Math.random() < 0.72) keys(scale[k]!, t + b * BEAT + (Math.random() < 0.4 ? swing : 0), BEAT * 1.3, 0.085); k = Math.max(0, Math.min(scale.length - 1, k + Math.floor(Math.random() * 3) - 1)); } }
+}

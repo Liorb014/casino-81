@@ -1,14 +1,17 @@
 import { randomInt } from 'node:crypto';
-import { GAMES, SEATS, STANDS, WINGS, tablePose, toWorld, walkable, type Game, type Pose } from '../shared/layout.ts';
+import { GAMES, SEATS, STANDS, WINGS, fromWing, inWing, tablePose, toWorld, walkable, type Game, type Pose } from '../shared/layout.ts';
 import { cleanLook, type Look } from '../shared/look.ts';
 import type { Store, User } from './store.ts';
+import { Social } from './social.ts';
 import { Refuse, Table, type Bank, type Rng } from './tables/base.ts';
 import { Blackjack } from './tables/blackjack.ts';
 import { Crash } from './tables/crash.ts';
+import { Poker } from './tables/poker.ts';
+import { Slots } from './tables/slots.ts';
 import { Roulette } from './tables/roulette.ts';
 import { FortuneWheel } from './tables/wheel.ts';
 
-export interface Conn { send(text: string): void; close(code: number, why: string): void; buffered(): number }
+export interface Conn { send(text: string): void; bin(data: Buffer): void; close(code: number, why: string): void; buffered(): number }
 export type Mode = 'eyes' | 'close' | 'float';
 
 export interface Player {
@@ -19,14 +22,17 @@ export interface Player {
   focus: { x: number; z: number };
   seen: Set<number>; // players this client knows about
   tables: Map<number, string>; // last table state sent to it
-  moved: boolean; info: boolean; moves: number;
+  moved: boolean; info: boolean;
+  lineAt: number; // when the character last bent over the table for a line
 }
 
-const MAKE = { blackjack: Blackjack, roulette: Roulette, wheel: FortuneWheel, crash: Crash };
+const MAKE = { blackjack: Blackjack, poker: Poker, slots: Slots, roulette: Roulette, wheel: FortuneWheel, crash: Crash };
 const SEE = 34, SEE_MAX = 60, TABLES_NEAR = 24, TABLES_MAX = 6;
 /** How long a chair waits for somebody whose phone lost the connection. */
 export const GRACE_MS = 40_000;
 export const REFILL_BELOW = 100, REFILL_TO = 5_000;
+/** The animation itself, and how long the eyes stay red after it. */
+export const LINE_MS = 7_000, RED_MS = 8_000;
 export const defaultRng: Rng = (n) => randomInt(n);
 
 export class Casino implements Bank {
@@ -38,7 +44,9 @@ export class Casino implements Bank {
   private lastSweep = 0;
   private writes = new Set<Promise<unknown>>();
 
+  social: Social;
   constructor(private store: Store, private rng: Rng = defaultRng, private now: () => number = Date.now) {
+    this.social = new Social(store, this);
     for (const g of GAMES) for (let i = 0; i < WINGS[g].minTables; i++) this.open(g, null);
   }
 
@@ -59,6 +67,7 @@ export class Casino implements Bank {
     // middle of a round, the database still holds the stake and nobody loses it.
     if (payout !== stake) this.owe(pid, payout - stake);
   }
+  balance(pid: number) { return this.players.get(pid)?.chips ?? 0; }
   connected(pid: number) { return !!this.players.get(pid)?.conn; }
   private write(p: Promise<unknown>) {
     const w: Promise<unknown> = p.catch((e) => console.error('[store]', e?.message ?? e)).finally(() => this.writes.delete(w));
@@ -120,14 +129,14 @@ export class Casino implements Bank {
   join(u: User, conn: Conn): Player {
     let p = this.players.get(u.id);
     if (p) {
-      if (p.conn) p.conn.close(4001, 'other_device'); // one place at a time: the newest wins
+      if (p.conn) { p.conn.close(4001, 'other_device'); this.social.hangUp(p.id); } // one place at a time: the newest wins
       p.conn = conn; p.goneAt = 0; p.seen.clear(); p.tables.clear();
     } else {
-      const a = Math.PI * (0.5 + (this.rng(1000) / 1000 - 0.5) * 0.9), r = 5.6 + this.rng(1000) / 400;
+      const a = Math.PI * (0.5 + (this.rng(1000) / 1000 - 0.5) * 0.9), r = 5.2 + this.rng(1000) / 400;
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
       p = {
         id: u.id, name: u.name, look: cleanLook(u.look), chips: u.chips, inPlay: 0, x, z, ry: Math.PI, mode: 'eyes', table: null, seat: -1, stand: -1,
-        conn, goneAt: 0, focus: { x, z }, seen: new Set(), tables: new Map(), moved: true, info: true, moves: 0,
+        conn, goneAt: 0, focus: { x, z }, seen: new Set(), tables: new Map(), moved: true, info: true, lineAt: 0,
       };
       this.players.set(u.id, p);
     }
@@ -136,17 +145,20 @@ export class Casino implements Bank {
     this.send(p, this.list());
     this.presence(p);
     this.tablesFor(p, this.now());
+    this.social.sync(p.id).catch((e) => console.error('[social]', e?.message ?? e));
     return p;
   }
   drop(p: Player, conn: Conn) {
     if (p.conn !== conn) return;
-    p.conn = null; p.goneAt = this.now(); p.info = true;
+    p.conn = null; p.goneAt = this.now(); p.info = true; this.social.left(p.id);
   }
   online() { let n = 0; for (const p of this.players.values()) if (p.conn) n++; return n; }
 
   private pub(p: Player) {
-    return { id: p.id, name: p.name, look: p.look, x: +p.x.toFixed(2), z: +p.z.toFixed(2), ry: +p.ry.toFixed(2), table: p.table?.id ?? 0, seat: p.seat, stand: p.stand, mode: p.mode, away: !p.conn };
+    return { id: p.id, name: p.name, look: p.look, x: +p.x.toFixed(2), z: +p.z.toFixed(2), ry: +p.ry.toFixed(2), table: p.table?.id ?? 0, seat: p.seat, stand: p.stand, mode: p.mode, away: !p.conn, line: this.lineOf(p) };
   }
+  /** How long ago it started, while it can still be seen. It changes nothing in any game. */
+  private lineOf(p: Player) { const e = this.now() - p.lineAt; return e < LINE_MS + RED_MS ? Math.max(1, e) : 0; }
   private send(p: Player, o: unknown) { p.conn?.send(typeof o === 'string' ? o : JSON.stringify(o)); }
   private sendMe(p: Player) { this.send(p, { t: 'me', chips: p.chips, inPlay: p.inPlay }); }
 
@@ -158,9 +170,8 @@ export class Casino implements Bank {
     (t.leave as (pid: number, now?: number) => void).call(t, p.id, now);
     p.table = null; p.seat = p.stand = -1;
     // Back to the aisle in front of the table.
-    const tp = tablePose(t.game, t.idx), w = WINGS[t.game];
-    const along = pose.x * w.dx + pose.z * w.dz, lat = (tp.x * -w.dz + tp.z * w.dx) > 0 ? 1.7 : -1.7;
-    p.x = w.dx * along - w.dz * lat; p.z = w.dz * along + w.dx * lat; p.ry = tp.ry + Math.PI;
+    const tp = tablePose(t.game, t.idx), at = inWing(t.game, pose.x, pose.z), side = inWing(t.game, tp.x, tp.z).lat > 0 ? 1.7 : -1.7, q = fromWing(t.game, at.along, side);
+    p.x = q.x; p.z = q.z; p.ry = tp.ry + Math.PI;
     p.info = true; this.listDirty = true;
     if (p.mode === 'close') p.mode = 'eyes';
   }
@@ -185,7 +196,7 @@ export class Casino implements Bank {
     if (t && t !== p.table) {
       if (m.stand ? !t.stands.includes(null) : Number.isInteger(m.seat) ? t.seats[m.seat] !== null : t.freeSeats() === 0 && t.solo !== p.id) throw new Refuse(m.stand ? 'full' : 'seat_taken');
     }
-    this.getUp(p);
+    this.getUp(p); p.lineAt = 0;
     if (!t) t = this.open(game, p.id);
     try {
       if (m.stand) p.stand = t.stand(p.id);
@@ -199,10 +210,11 @@ export class Casino implements Bank {
   }
 
   handle(p: Player, m: any) {
+    if (this.social.handle(p, m)) return;
     try {
       switch (m?.t) {
         case 'move': {
-          if (p.table || p.mode === 'float') return; // the character stays where it is
+          if (p.table || p.mode === 'float' || this.now() - p.lineAt < LINE_MS - 300) return; // the character stays where it is
           const x = Number(m.x), z = Number(m.z), ry = Number(m.ry);
           if (![x, z, ry].every(Number.isFinite)) return;
           if (Math.hypot(x - p.x, z - p.z) > 6 || !walkable(x, z, this.places())) { this.send(p, { t: 'at', x: p.x, z: p.z }); return; }
@@ -217,8 +229,12 @@ export class Casino implements Bank {
         }
         case 'mode': if (['eyes', 'close', 'float'].includes(m.mode) && m.mode !== p.mode) { p.mode = m.mode; p.info = true; } return;
         case 'goto': this.goTo(p, m); return;
-        case 'getup': this.getUp(p); return;
+        case 'getup': p.lineAt = 0; this.getUp(p); return;
         case 'look_as': p.look = cleanLook(m.look); p.info = true; this.write(this.store.setLook(p.id, p.look)); return;
+        case 'line':
+          if (this.lineOf(p)) throw new Refuse('not_now');
+          p.lineAt = this.now(); p.info = true;
+          return;
         case 'refill':
           if (p.chips + p.inPlay >= REFILL_BELOW) throw new Refuse('enough');
           this.owe(p.id, REFILL_TO - p.chips);
@@ -269,7 +285,7 @@ export class Casino implements Bank {
       keep.add(t.id);
       if (p.tables.has(t.id) && changed && !changed.has(t)) continue;
       const v = t.view(p.id, now);
-      const key = JSON.stringify({ ...v, left: 0, air: 0, s: t.seats, d: t.stands, u: t.until });
+      const key = JSON.stringify({ ...v, left: 0, air: 0, m: 'm' in v ? (v['m'] as any[]).map((x) => x && { ...x, left: x.left > 0 }) : 0, s: t.seats, d: t.stands, u: t.until });
       if (p.tables.get(t.id) === key) continue;
       p.tables.set(t.id, key);
       this.send(p, { t: 'table', id: t.id, seats: t.seats, stands: t.stands, s: v });
@@ -297,6 +313,7 @@ export class Casino implements Bank {
       this.sweepTables(now);
       for (const id of this.poses.keys()) if (!this.tables.has(id)) this.poses.delete(id);
     }
+    this.social.tick(now);
     const slow = now - this.lastPresence >= 180;
     if (changed.size || slow) for (const p of this.players.values()) this.tablesFor(p, now, changed);
     if (slow) {

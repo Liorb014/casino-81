@@ -1,40 +1,44 @@
 // Where everything stands in the casino. The server and the browser both use this file,
 // so a table's place is worked out from its game and number and never has to be sent.
 
-export type Game = 'blackjack' | 'roulette' | 'wheel' | 'crash';
-export const GAMES: Game[] = ['blackjack', 'roulette', 'wheel', 'crash'];
+export type Game = 'blackjack' | 'poker' | 'roulette' | 'wheel' | 'crash' | 'slots';
+export const GAMES: Game[] = ['blackjack', 'poker', 'roulette', 'wheel', 'crash', 'slots'];
 
 export interface Pose { x: number; z: number; ry: number }
 
-/** Half the side of the square in the middle of the casino. */
-export const PLAZA = 11;
+/** Half the length (x) and half the depth (z) of the hall in the middle of the casino. */
+export const PLAZA_X = 20.625, PLAZA_Z = 11;
 /** Half the width of each wing. */
 export const WING_HALF = 9;
 /** Radius around the middle of the plaza that nobody can walk into. */
 export const CENTER_R = 2.6;
 
-interface Wing { dx: number; dz: number; pitch: number; first: number; lateral: number; minTables: number }
-/** One wing per game. A wing gets longer when tables are added to it. */
+interface Wing { cx: number; cz: number; dx: number; dz: number; pitch: number; first: number; lateral: number; minTables: number }
+const WX = 10.3;
+/** One wing per game: (cx, cz) is the middle of its opening, (dx, dz) where it leads. A wing gets longer when tables are added to it. */
 export const WINGS: Record<Game, Wing> = {
-  blackjack: { dx: 0, dz: -1, pitch: 7, first: 4, lateral: 5.5, minTables: 4 },
-  roulette: { dx: 1, dz: 0, pitch: 7.6, first: 4.4, lateral: 5.7, minTables: 2 },
-  wheel: { dx: -1, dz: 0, pitch: 8.4, first: 4.8, lateral: 5.3, minTables: 2 },
-  crash: { dx: 0, dz: 1, pitch: 8.4, first: 4.8, lateral: 5.3, minTables: 2 },
+  blackjack: { cx: -WX, cz: -PLAZA_Z, dx: 0, dz: -1, pitch: 7, first: 4, lateral: 5.5, minTables: 4 },
+  poker: { cx: WX, cz: -PLAZA_Z, dx: 0, dz: -1, pitch: 7.4, first: 4.2, lateral: 5.4, minTables: 2 },
+  roulette: { cx: PLAZA_X, cz: 0, dx: 1, dz: 0, pitch: 7.6, first: 4.4, lateral: 5.7, minTables: 2 },
+  wheel: { cx: -PLAZA_X, cz: 0, dx: -1, dz: 0, pitch: 8.4, first: 4.8, lateral: 5.3, minTables: 2 },
+  crash: { cx: -WX, cz: PLAZA_Z, dx: 0, dz: 1, pitch: 8.4, first: 4.8, lateral: 5.3, minTables: 2 },
+  slots: { cx: WX, cz: PLAZA_Z, dx: 0, dz: 1, pitch: 5.6, first: 3.4, lateral: 6.6, minTables: 4 },
 };
+/** Metres into the wing (0 at its opening), and to the right of its middle line. */
+export function inWing(g: Game, x: number, z: number) {
+  const w = WINGS[g], a = x - w.cx, b = z - w.cz;
+  return { along: a * w.dx + b * w.dz, lat: a * -w.dz + b * w.dx };
+}
+export function fromWing(g: Game, along: number, lat: number) {
+  const w = WINGS[g];
+  return { x: w.cx + w.dx * along - w.dz * lat, z: w.cz + w.dz * along + w.dx * lat };
+}
 
 /** A table's own +z looks at the aisle, where the players are. The dealer is on its -z side. */
 export function tablePose(game: Game, idx: number): Pose {
-  const w = WINGS[game];
-  const row = idx >> 1;
-  const side = idx & 1 ? 1 : -1;
-  const along = PLAZA + w.first + row * w.pitch;
-  const px = -w.dz, pz = w.dx; // to the right of the wing's direction
-  const vx = -side * px, vz = -side * pz;
-  return {
-    x: w.dx * along + px * side * w.lateral,
-    z: w.dz * along + pz * side * w.lateral,
-    ry: Math.atan2(vx, vz),
-  };
+  const w = WINGS[game], side = idx & 1 ? 1 : -1;
+  const p = fromWing(game, w.first + (idx >> 1) * w.pitch, side * w.lateral);
+  return { ...p, ry: Math.atan2(side * w.dz, -side * w.dx) };
 }
 
 export function toWorld(p: Pose, lx: number, lz: number, lry = 0): Pose {
@@ -46,11 +50,10 @@ export function toLocal(p: Pose, x: number, z: number) {
   return { x: dx * c - dz * s, z: dx * s + dz * c };
 }
 
-/** How far a wing reaches from the middle of the casino, for this many table places. */
+/** How long a wing is, for this many table places. */
 export function wingLength(game: Game, places: number): number {
-  const w = WINGS[game];
-  const rows = Math.max(1, Math.ceil(Math.max(places, w.minTables) / 2));
-  return PLAZA + w.first + (rows - 1) * w.pitch + w.pitch * 0.5 + 0.6;
+  const w = WINGS[game], rows = Math.max(1, Math.ceil(Math.max(places, w.minTables) / 2));
+  return w.first + (rows - 1) * w.pitch + w.pitch * 0.5 + 0.6;
 }
 
 // ---- Blackjack table: half a circle around (0, BJ.cz), flat side to the dealer.
@@ -60,6 +63,18 @@ export function bjPoint(seat: number, r: number, off = 0) {
   const a = bjAngle(seat);
   return { x: Math.sin(a) * r + Math.cos(a) * off, z: BJ.cz + Math.cos(a) * r - Math.sin(a) * off, a };
 }
+
+// ---- Poker table: an oval. Seats go around it from the dealer's right to the dealer's left.
+export const PK = { a: 1.72, b: 0.96, seats: 6, at: [-118, -72, -24, 24, 72, 118].map((d) => (d * Math.PI) / 180) };
+/** A point `inset` metres inside the edge in front of a seat (outside it when negative); seat 6 is the dealer. */
+export function pkPoint(seat: number, inset: number, off = 0) {
+  const t = seat === 6 ? Math.PI : PK.at[seat]!, ex = PK.a * Math.sin(t), ez = PK.b * Math.cos(t);
+  let nx = Math.sin(t) / PK.a, nz = Math.cos(t) / PK.b; const l = Math.hypot(nx, nz); nx /= l; nz /= l;
+  return { x: ex - nx * inset + nz * off, z: ez - nz * inset - nx * off, a: Math.atan2(nx, nz) };
+}
+// ---- Slot machines: four in a row
+export const SL = { n: 4, step: 0.96, z: -0.42, ledge: 0.14 };
+export const slotX = (i: number) => (i - (SL.n - 1) / 2) * SL.step;
 
 // ---- Roulette table
 export const RL = { halfL: 2.05, halfW: 0.92, wheelX: -1.32, wheelR: 0.6, gridX: -0.5, cell: 0.168, cellH: 0.2, gridZ: -0.47 };
@@ -80,6 +95,8 @@ export const SEATS: Record<Game, Pose[]> = {
   ],
   wheel: arc(7, 2.5, -1.15, 17.5),
   crash: arc(7, 2.5, -1.15, 17.5),
+  poker: PK.at.map((_, i) => { const p = pkPoint(i, -0.42); return { x: p.x, z: p.z, ry: p.a + Math.PI }; }),
+  slots: Array.from({ length: SL.n }, (_, i) => ({ x: slotX(i), z: SL.ledge + 0.42, ry: Math.PI })),
 };
 /** Places to stand behind the chairs, for people who only bet on other people's hands. */
 export const STANDS: Pose[] = arc(6, 2.72, BJ.cz, 21).map((p) => p);
@@ -88,21 +105,19 @@ export const DEALER: Record<Game, Pose> = {
   roulette: { x: 0.35, z: -1.34, ry: 0 },
   wheel: { x: 1.75, z: -1.75, ry: -0.35 },
   crash: { x: 1.95, z: -1.75, ry: -0.35 },
+  poker: { x: 0, z: -1.42, ry: 0 },
+  slots: { x: 2.38, z: 0.1, ry: 0.25 },
 };
 
 /** Can a character stand here? `places` is how many table places each wing has. */
 export function walkable(x: number, z: number, places: Record<Game, number>): boolean {
   if (Math.hypot(x, z) < CENTER_R) return false;
-  if (Math.abs(x) < PLAZA - 0.6 && Math.abs(z) < PLAZA - 0.6) return true;
+  if (Math.abs(x) < PLAZA_X - 0.6 && Math.abs(z) < PLAZA_Z - 0.6) return true;
   for (const g of GAMES) {
-    const w = WINGS[g];
-    const along = x * w.dx + z * w.dz;
-    const lat = x * -w.dz + z * w.dx;
-    if (along > 0 && along < wingLength(g, places[g]) - 0.6 && Math.abs(lat) < WING_HALF - 0.5) {
-      if (Math.abs(lat) < 2.7) return true;
-      if (along < PLAZA + 0.9) return true;
-      const row = Math.round((along - PLAZA - w.first) / w.pitch);
-      const c = PLAZA + w.first + row * w.pitch;
+    const w = WINGS[g], { along, lat } = inWing(g, x, z);
+    if (along > -0.7 && along < wingLength(g, places[g]) - 0.6 && Math.abs(lat) < WING_HALF - 0.5) {
+      if (Math.abs(lat) < 2.7 || along < 0.9) return true;
+      const c = w.first + Math.round((along - w.first) / w.pitch) * w.pitch;
       return Math.abs(along - c) > w.pitch * 0.5 - 0.65; // the gaps between tables
     }
   }
@@ -111,33 +126,20 @@ export function walkable(x: number, z: number, places: Record<Game, number>): bo
 
 /** The way a character walks from where it is to a seat, along the aisles. */
 export function walkPath(from: Pose, game: Game, idx: number, seat: Pose): { x: number; z: number }[] {
-  const w = WINGS[game];
-  const tp = tablePose(game, idx);
-  const along = tp.x * w.dx + tp.z * w.dz;
-  const pts: { x: number; z: number }[] = [];
-  // Which wing is the character in now? Leave it by its own aisle first.
-  for (const g of GAMES) {
-    const o = WINGS[g];
-    const a = from.x * o.dx + from.z * o.dz;
-    if (a > PLAZA) {
-      pts.push({ x: o.dx * a, z: o.dz * a });
-      if (g !== game) pts.push({ x: o.dx * (PLAZA - 2.5), z: o.dz * (PLAZA - 2.5) });
-    }
+  const tp = tablePose(game, idx), along = inWing(game, tp.x, tp.z).along, pts: { x: number; z: number }[] = [];
+  let same = false;
+  for (const g of GAMES) { // out of the wing the character is in, by its own aisle
+    const a = inWing(g, from.x, from.z);
+    if (a.along > 0 && Math.abs(a.lat) < WING_HALF) { pts.push(fromWing(g, a.along, 0)); if (g === game) same = true; else pts.push(fromWing(g, -2.5, 0)); }
   }
-  const last = pts.length ? pts[pts.length - 1]! : from;
-  if (last.x * w.dx + last.z * w.dz < PLAZA) {
+  if (!same) {
+    const l = pts.length ? pts[pts.length - 1]! : from, e = fromWing(game, -2.5, 0), dx = e.x - l.x, dz = e.z - l.z;
     // Go around the middle of the plaza when the straight line would cross it.
-    const gx = w.dx * (PLAZA - 2.5), gz = w.dz * (PLAZA - 2.5);
-    const t = Math.max(0, Math.min(1, -(last.x * (gx - last.x) + last.z * (gz - last.z)) / ((gx - last.x) ** 2 + (gz - last.z) ** 2 || 1)));
-    const nx = last.x + (gx - last.x) * t, nz = last.z + (gz - last.z) * t;
-    if (Math.hypot(nx, nz) < CENTER_R + 0.6) {
-      let sx = -w.dz, sz = w.dx;
-      if (nx * sx + nz * sz < 0) { sx = -sx; sz = -sz; }
-      pts.push({ x: sx * (CENTER_R + 1.6), z: sz * (CENTER_R + 1.6) });
-    }
-    pts.push({ x: gx, z: gz });
+    const t = Math.max(0, Math.min(1, -(l.x * dx + l.z * dz) / (dx * dx + dz * dz || 1))), nx = l.x + dx * t, nz = l.z + dz * t, d = Math.hypot(nx, nz);
+    if (d < CENTER_R + 0.6) { const L = Math.hypot(dx, dz) || 1, [sx, sz] = d > 0.05 ? [nx / d, nz / d] : [-dz / L, dx / L]; pts.push({ x: sx * (CENTER_R + 1.4), z: sz * (CENTER_R + 1.4) }); }
+    pts.push(e);
   }
   const s = toWorld(tp, seat.x, seat.z);
-  pts.push({ x: w.dx * along, z: w.dz * along }, { x: s.x, z: s.z });
+  pts.push(fromWing(game, along, 0), { x: s.x, z: s.z });
   return pts;
 }

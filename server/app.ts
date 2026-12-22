@@ -100,14 +100,20 @@ export function createApp({ store, dist, rng, tickMs = 60 }: AppOptions) {
       wss.handleUpgrade(req, socket, head, (ws) => {
         const conn: Conn = {
           send: (t) => { if (ws.readyState === ws.OPEN) { if (ws.bufferedAmount > 2_000_000) ws.terminate(); else ws.send(t); } },
+          bin: (d) => { if (ws.readyState === ws.OPEN) ws.send(d, { binary: true }); },
           close: (c, w) => ws.close(c, w), buffered: () => ws.bufferedAmount,
         };
         const p: Player = casino.join(u, conn);
-        let budget = 60, at = Date.now();
+        let budget = 60, at = Date.now(), talk = 40, talkAt = at;
         alive.set(ws, true);
         ws.on('pong', () => alive.set(ws, true));
-        ws.on('message', (d) => {
+        ws.on('message', (d, binary) => {
           const now = Date.now();
+          if (binary) { // speech
+            talk = Math.min(40, talk + ((now - talkAt) / 1000) * 32); talkAt = now;
+            if (talk >= 1 && p.conn === conn && (d as Buffer).length <= 700) { talk--; casino.social.speech(p, d as Buffer); }
+            return;
+          }
           budget = Math.min(60, budget + ((now - at) / 1000) * 30); at = now;
           if (budget < 1) return; // too many messages: the rest are ignored
           budget--;

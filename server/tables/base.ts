@@ -6,6 +6,7 @@ export interface Bank {
   take(pid: number, amount: number): boolean;
   /** Ends a stake: `payout` is everything that comes back, the stake included. */
   settle(pid: number, stake: number, payout: number): void;
+  balance(pid: number): number;
   connected(pid: number): boolean;
 }
 export type Rng = (n: number) => number; // whole number in 0..n-1

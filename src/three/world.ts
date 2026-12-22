@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { settings } from '../settings.ts';
 import { Hall, reflections } from './hall.ts';
 import { ChipField } from './pieces.ts';
 import { Crowd } from './crowd.ts';
@@ -14,17 +15,17 @@ export class World {
   private info = new Map<number, TableInfo>();
   onWalk: (x: number, z: number, ry: number) => void = () => {};
   constructor(el: HTMLCanvasElement) {
-    this.low = matchMedia('(pointer: coarse)').matches;
+    this.low = settings.quality === 'low' || (settings.quality === 'auto' && matchMedia('(pointer: coarse)').matches);
     this.r = new THREE.WebGLRenderer({ canvas: el, antialias: true, powerPreference: 'high-performance' });
     this.r.toneMapping = THREE.ACESFilmicToneMapping; this.r.toneMappingExposure = 1.12; this.r.shadowMap.enabled = true; this.r.shadowMap.type = THREE.PCFShadowMap;
-    textureQuality(this.r.capabilities.getMaxAnisotropy(), this.low); this.ratio = Math.min(devicePixelRatio, this.low ? 1.75 : 2);
+    textureQuality(this.r.capabilities.getMaxAnisotropy(), this.low); this.ratio = Math.min(devicePixelRatio, settings.quality === 'low' ? 1.1 : this.low ? 1.75 : 2);
     this.scene.background = new THREE.Color('#0c0709'); this.scene.environment = reflections(this.r); this.scene.environmentIntensity = 0.62;
     this.scene.fog = new THREE.Fog('#160c0e', 24, 78);
     this.scene.add(new THREE.HemisphereLight('#ffdcae', '#4a2430', 0.75));
     // One real lamp with shadows, which goes to the table (or the person) the player is looking at.
     this.lamp = new THREE.SpotLight('#ffe3b8', 21, 9, 0.95, 0.75, 1.6); this.lamp.castShadow = true; this.lamp.shadow.mapSize.setScalar(this.low ? 1024 : 2048); this.lamp.shadow.bias = -0.0006; this.lamp.shadow.normalBias = 0.012; this.lamp.shadow.camera.near = 0.6; this.scene.add(this.lamp, this.lamp.target);
     this.hall = new Hall(); this.chips = new ChipField(); this.crowd = new Crowd((id) => this.info.get(id)); this.scene.add(this.hall.root, this.chips.root, this.crowd.root);
-    this.hall.setPlaces({ blackjack: 4, roulette: 2, wheel: 2, crash: 2 }); this.resize();
+    this.hall.setPlaces(Object.fromEntries(GAMES.map((g) => [g, WINGS[g].minTables])) as Record<Game, number>); this.resize();
   }
   resize() { const w = innerWidth, h = innerHeight; this.r.setPixelRatio(this.ratio); this.r.setSize(w, h, false); this.view.cam.aspect = w / h; }
   setTables(list: [number, Game, number, number, number, number][]) {
@@ -43,15 +44,16 @@ export class World {
     const me = this.crowd.all.get(this.me), T = this.myTable(), v = this.view;
     this.hall.update(now / 1000); v.update(dt, me, T, this.onWalk);
     this.fr.setFromProjectionMatrix(this.m.multiplyMatrices(v.cam.projectionMatrix, v.cam.matrixWorldInverse));
-    const near = v.mode === 'close' && T ? T.info.id : 0; this.crowd.update(dt, v.cam.position, this.me, v.moving, this.fr, near, T?.info.game === 'wheel' || T?.info.game === 'crash'); for (const t of this.tables.values()) t.update(now, dt, v.cam.position, near === t.info.id); this.chips.update(dt);
+    this.crowd.cine = v.cine && v.mode === 'close' && !!me?.p.line && me.p.line.t < 8.8;
+    const near = v.mode === 'close' && T ? T.info.id : 0; this.crowd.update(dt, v.cam.position, this.me, v.moving, this.fr, near, T?.info.game === 'wheel' || T?.info.game === 'crash' || T?.info.game === 'slots'); for (const t of this.tables.values()) t.update(now, dt, v.cam.position, near === t.info.id); this.chips.update(dt);
     let best: TableView | undefined = v.mode === 'float' ? undefined : T, bd = 7.5; if (!best) for (const t of this.tables.values()) { const f = new THREE.Vector3(0, 0, -2.5).applyQuaternion(v.cam.quaternion).add(v.cam.position), d = Math.hypot(f.x - t.pose.x, f.z - t.pose.z); if (d < bd) { bd = d; best = t; } }
     const g = best?.info.game, p = best ? best.world(0, 0.9, g === 'wheel' || g === 'crash' ? -0.4 : 0) : new THREE.Vector3(v.cam.position.x, 0.9, v.cam.position.z).add(new THREE.Vector3(0, 0, -2).applyQuaternion(v.cam.quaternion).setY(0)), y = g === 'wheel' || g === 'crash' ? 4.3 : best ? 3.9 : 4.4;
-    this.lamp.target.position.lerp(p, best ? 1 : 0.2); this.lamp.position.set(this.lamp.target.position.x + 0.25, y, this.lamp.target.position.z + 0.2); if (best && (g === 'wheel' || g === 'crash')) { const q = best.world(0.4, y, 1.4); this.lamp.position.copy(q); }
+    this.lamp.target.position.lerp(p, best ? 1 : 0.2); this.lamp.position.set(this.lamp.target.position.x + 0.25, y, this.lamp.target.position.z + 0.2); if (best && (g === 'wheel' || g === 'crash')) { const q = best.world(0.4, y, 1.4); this.lamp.position.copy(q); } else if (best && g === 'slots') this.lamp.position.copy(best.world(0.3, 3.7, 1.7));
     this.r.render(this.scene, v.cam);
   }
   /** Draws fewer pixels when the phone can't keep up. */
   private pace(now: number) {
     this.frames++; if (!this.since) this.since = now; const d = now - this.since; if (d < 1500) return; const fps = (this.frames * 1000) / d; this.frames = 0; this.since = now;
-    if (fps < 30) { if (++this.slow >= 2) { this.slow = 0; if (this.ratio > 0.8) { this.ratio = Math.max(0.75, this.ratio * 0.82); this.resize(); } else if (this.r.shadowMap.enabled) { this.lamp.castShadow = false; } } } else this.slow = 0;
+    if (fps < 30 && settings.quality !== 'high') { if (++this.slow >= 2) { this.slow = 0; if (this.ratio > 0.8) { this.ratio = Math.max(0.75, this.ratio * 0.82); this.resize(); } else if (this.r.shadowMap.enabled) { this.lamp.castShadow = false; } } } else this.slow = 0;
   }
 }
