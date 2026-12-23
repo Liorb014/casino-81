@@ -1,5 +1,5 @@
 import { CLOTH } from './cloth';
-import { comb, scalp, shaved, type Locks } from './hair';
+import { UNDER, comb, scalp, shaved, type Locks } from './hair';
 import * as THREE from 'three';
 import { FACE_FROM, LINE_END, LINE_S, LineShow, RED_FROM, grains, powderMat, type Fit, type Spot } from './line.ts';
 import { GRIP, HOLD, INSET, SmokeShow, ss, type Tray } from './smoke.ts';
@@ -15,7 +15,7 @@ interface Lod { /** on a human head: how open to the light, how much lip, how de
 interface Meta { bones: string[]; parent: number[]; rest: Record<'m' | 'f', [number, number, number][]>; scale: number; parts: Record<string, [Lod, Lod]> }
 let meta: Meta, data: ArrayBuffer, base = 0;
 
-export async function loadPeople(urls = ['/people.bin?v=7', '/faces.bin?v=1']) {
+export async function loadPeople(urls = ['/people.bin?v=8', '/faces.bin?v=2']) {
   const [a, b] = await Promise.all(urls.map(async (u) => { const r = await fetch(u); if (!r.ok) throw new Error('people ' + r.status); return r.arrayBuffer(); })) as [ArrayBuffer, ArrayBuffer];
   const head = (d: ArrayBuffer) => { const n = new DataView(d).getUint32(0, true); return [4 + n, JSON.parse(new TextDecoder().decode(new Uint8Array(d, 4, n))) as Meta] as const; }, [a0, m] = head(a), [b0, f] = head(b);
   // The heads and hands follow the clothes and the hair in one block, and take the place of the drawn ones.
@@ -64,25 +64,25 @@ const combed = new Map<string, Locks>();
 function locks(style: number, woman: boolean, lod: 0 | 1 | 2, hat: boolean, age: number): Locks {
   const key = `${style}.${woman}.${lod}.${hat}.${age}`, old = combed.get(key); if (old) return old; const s = woman ? 'f' : 'm';
   const shell = (l: Lod) => { const p = new Int16Array(data, base + l.pos, l.v * 3), q = new Float32Array(l.v * 3); for (let i = 0; i < l.v; i++) { q[i * 3] = (p[i * 3]! * meta.scale) / HEAD; q[i * 3 + 1] = (p[i * 3 + 1]! * meta.scale - Y0) / HEAD; q[i * 3 + 2] = (p[i * 3 + 2]! * meta.scale - Z0) / HEAD; } return { pos: q, nor: new Int8Array(data, base + l.nor, l.v * 3), idx: new Uint16Array(data, base + l.idx, l.t * 3), v: l.v, t: l.t }; };
-  const low = lod === 1 ? 1 : 0, h = skinOf(s + (lod === 2 ? '_face2' : '_face'), low, age), under = shell(meta.parts[`${s}_hair${style}`]![low]); fitter(s, age)(under.pos); const g = comb(under, { ...h, ok: (i) => h.ok(i) && Math.abs(h.pos[i * 3]!) < 0.0665 }, style, woman, lod, hat); combed.set(key, g); if (combed.size > 60) combed.delete(combed.keys().next().value!); return g;
+  const low = lod === 1 ? 1 : 0, h = skinOf(s + (lod === 2 ? '_face2' : '_face'), low, age), under = shell(meta.parts[`${s}_hair${UNDER(style)}`]![low]); fitter(s, age)(under.pos); const g = comb(under, { ...h, ok: (i) => h.ok(i) && Math.abs(h.pos[i * 3]!) < 0.0665 }, style, woman, lod, hat); combed.set(key, g); if (combed.size > 60) combed.delete(combed.keys().next().value!); return g;
 }
 function geometry(look: Look, lod: 0 | 1, half = false): THREE.BufferGeometry {
   const s = look.body ? 'f' : 'm';
   // A hat sits on short hair, whatever the style, so that nothing sticks out of it.
-  const hair = look.extra !== 3 ? look.hair : [0, 1, 1, 1, 4, 0, 6, 7, 1, 1, 1, 11, 12, 1, 14, 15, 1][look.hair] ?? 1;
-  const age = look.age, names = [s + (half ? '_face2' : '_face'), `${s}_hands`, `${s}_out${look.outfit}`, ...(hair ? [`${s}_hair${hair}`] : []), ...(look.extra ? [`x${look.extra}`] : [])];
+  const hair = look.extra !== 3 ? look.hair : [0, 1, 1, 1, 4, 0, 6, 7, 1, 1, 1, 11, 12, 1, 14, 15, 1, 17, 17, 1, 1, 21, 4, 4, 6, 25, 26, 27][look.hair] ?? 1;
+  const age = look.age, names = [s + (half ? '_face2' : '_face'), `${s}_hands`, `${s}_out${look.outfit}`, ...(hair ? [`${s}_hair${UNDER(hair)}`] : []), ...(look.extra ? [`x${look.extra}`] : [])];
   const beard = look.body ? 0 : look.beard, stache = look.body ? 0 : look.stache, hairy = beard + stache > 0; if (beard === 8) names.push('m_braid');
-  const key = names.join() + beard + '.' + stache + lod + half + look.build + look.face + '.' + look.chin + '.' + age;
+  const key = names.join() + hair + '.' + beard + '.' + stache + lod + half + look.build + look.face + '.' + look.chin + '.' + look.shape + '.' + age;
   const old = cache.get(key);
   if (old) return old;
-  const L = names.map((n) => meta.parts[n]![lod]), curly = [3, 8].includes(hair) ? 128 : 255, K = hair ? locks(hair, !!look.body, half ? 2 : lod, look.extra === 3, age) : null, HI = hair ? 3 : -1, from = [0, 0]; // the head comes first, the hair fourth
+  const L = names.map((n) => meta.parts[n]![lod]), curly = [3, 8, 21].includes(hair) ? 128 : 255, K = hair ? locks(hair, !!look.body, half ? 2 : lod, look.extra === 3, age) : null, HI = hair ? 3 : -1, from = [0, 0]; // the head comes first, the hair fourth
   const G = hairy ? facial(beard, stache, lod, age) : null, nv = L.reduce((a, l) => a + l.v, 0) + (G?.v ?? 0) + (K?.v ?? 0), nt = L.reduce((a, l) => a + l.t, 0) + (G?.t ?? 0) + (K?.t ?? 0), tone = new Uint8Array(nv * 4), card = new Uint8Array(nv * 4), dir = new Int8Array(nv * 4), ex = new Uint8Array(nv * 4), lid = new Int8Array(nv * 4), smi = new Int8Array(nv * 4); for (let i = 0; i < nv; i++) ex[i * 4] = 255;
   const pos = new Float32Array(nv * 3), nor = new Int8Array(nv * 4), reg = new Float32Array(nv), bi = new Uint8Array(nv * 4), bw = new Uint8Array(nv * 4), idx = nv > 65535 ? new Uint32Array(nt * 3) : new Uint16Array(nt * 3);
   let v = 0, t = 0;
   for (const [li, l] of L.entries()) {
     if (li === HI) from[0] = v; // the under-layer lies a little lower than the hair on it
     const p = new Int16Array(data, base + l.pos, l.v * 3), n = new Int8Array(data, base + l.nor, l.v * 3), r = new Uint8Array(data, base + l.reg, l.v), ix = new Uint16Array(data, base + l.idx, l.t * 3);
-    for (let i = 0; i < l.v * 3; i++) pos[v * 3 + i] = p[i]! * meta.scale - (li === HI ? (n[i]! / 127) * ([0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0002, 0.0004, 0.0012, 0.0012, 0.0012][hair] || 0.0022) : 0);
+    for (let i = 0; i < l.v * 3; i++) pos[v * 3 + i] = p[i]! * meta.scale - (li === HI ? (n[i]! / 127) * ([0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0002, 0.0004, 0.0012, 0.0012, 0.0012, 0, 0, 0, 0.0002, 0.0004, 0, 0, 0, 0, 0, 0, 0.0012, 0.0002][hair] || 0.0022) : 0);
     for (let i = 0; i < l.v; i++) { nor[(v + i) * 4] = n[i * 3]!; nor[(v + i) * 4 + 1] = n[i * 3 + 1]!; nor[(v + i) * 4 + 2] = n[i * 3 + 2]!; reg[v + i] = r[i]!; if (r[i] === 129 && li) tone[(v + i) * 4 + 3] = curly; if (li === HI && shaved(hair, (p[i * 3]! * meta.scale) / HEAD, (p[i * 3 + 1]! * meta.scale - Y0) / HEAD, (p[i * 3 + 2]! * meta.scale - Z0) / HEAD)) { reg[v + i] = 128; tone[(v + i) * 4 + 3] = 0; } }
     if (l.ex !== undefined) ex.set(new Uint8Array(data, base + l.ex, l.v * 4), v * 4);
     if (l.old !== undefined) { // the years, the eyelids and the smile
@@ -92,7 +92,7 @@ function geometry(look: Look, lod: 0 | 1, half = false): THREE.BufferGeometry {
     if (look.extra && names[li]![0] === 'x') for (let i = v; i < v + l.v; i++) { // the hat and the glasses were made for a wider head
       if (look.extra === 3) { pos[i * 3]! *= 0.865; pos[i * 3 + 2] = (pos[i * 3 + 2]! - Z0) * 0.875 + Z0 - 0.004; pos[i * 3 + 1]! -= 0.034; } else pos[i * 3]! *= 0.88;
     }
-    if (li === HI) { const q = new Float32Array(l.v * 3); for (let i = 0; i < l.v; i++) { q[i * 3] = pos[(v + i) * 3]! / HEAD; q[i * 3 + 1] = (pos[(v + i) * 3 + 1]! - Y0) / HEAD; q[i * 3 + 2] = (pos[(v + i) * 3 + 2]! - Z0) / HEAD; } fitter(s, age)(q); for (let i = 0; i < l.v; i++) { const Y = q[i * 3 + 1]!, Z = q[i * 3 + 2]!; if (Z > 0.035 && Y < 0.095 && hair !== 7) { const d = (hair === 3 || hair === 8 ? 0.005 : 0.0012) * Math.min(1, (Z - 0.035) / 0.02); for (let j = 0; j < 3; j++) q[i * 3 + j]! -= (n[i * 3 + j]! / 127) * d; } // the edge over the forehead is drawn by the hairs alone
+    if (li === HI) { const q = new Float32Array(l.v * 3); for (let i = 0; i < l.v; i++) { q[i * 3] = pos[(v + i) * 3]! / HEAD; q[i * 3 + 1] = (pos[(v + i) * 3 + 1]! - Y0) / HEAD; q[i * 3 + 2] = (pos[(v + i) * 3 + 2]! - Z0) / HEAD; } fitter(s, age)(q); if (look.extra === 3) for (let i = 0; i < l.v; i++) { const k = ss(0.035, 0.065, q[i * 3 + 1]!); q[i * 3]! *= 1 - 0.07 * k; q[i * 3 + 2]! = (q[i * 3 + 2]! + 0.012) * (1 - 0.1 * k) - 0.012; q[i * 3 + 1]! -= 0.3 * k * Math.max(0, q[i * 3 + 1]! - 0.06); } for (let i = 0; i < l.v; i++) { const Y = q[i * 3 + 1]!, Z = q[i * 3 + 2]!; if (Z > 0.035 && Y < 0.095 && hair !== 7 && hair !== 22) { const d = (hair === 3 || hair === 8 || hair === 21 ? 0.005 : 0.0012) * Math.min(1, (Z - 0.035) / 0.02); for (let j = 0; j < 3; j++) q[i * 3 + j]! -= (n[i * 3 + j]! / 127) * d; } // the edge over the forehead is drawn by the hairs alone
       pos[(v + i) * 3] = q[i * 3]! * HEAD; pos[(v + i) * 3 + 1] = q[i * 3 + 1]! * HEAD + Y0; pos[(v + i) * 3 + 2] = q[i * 3 + 2]! * HEAD + Z0; } }
     bi.set(new Uint8Array(data, base + l.bi, l.v * 4), v * 4);
     bw.set(new Uint8Array(data, base + l.bw, l.v * 4), v * 4);
@@ -107,7 +107,7 @@ function geometry(look: Look, lod: 0 | 1, half = false): THREE.BufferGeometry {
     for (let i = 0; i < G.idx.length; i++) idx[t + i] = G.idx[i]! + v; v += G.v; t += G.idx.length;
   }
   if (K) {
-    for (let i = 0; i < v; i++) if (reg[i] === 128) tone[i * 4 + 1] = Math.max(tone[i * 4 + 1]!, Math.round((shaved(hair, 0, 0, 0) ? 150 : 200) * (pos[i * 3 + 2]! > 0.055 ? ss(1.745, 1.765, pos[i * 3 + 1]!) : 1) * scalp(hair, !!look.body, pos[i * 3]! / HEAD, (pos[i * 3 + 1]! - Y0) / HEAD, (pos[i * 3 + 2]! - Z0) / HEAD)));
+    for (let i = 0; i < v; i++) if (reg[i] === 128) tone[i * 4 + 1] = Math.max(tone[i * 4 + 1]!, Math.round((hair === 17 ? 225 : shaved(hair, 0, 0, 0) ? 150 : 200) * (pos[i * 3 + 2]! > 0.055 && hair !== 17 ? ss(1.745, 1.765, pos[i * 3 + 1]!) : 1) * scalp(hair, !!look.body, pos[i * 3]! / HEAD, (pos[i * 3 + 1]! - Y0) / HEAD, (pos[i * 3 + 2]! - Z0) / HEAD)));
     pos.set(K.pos, v * 3); for (let i = 0; i < K.v; i++) { const o = v + i, from0 = (i >= K.skin ? from[1]! : from[0]!) + K.src[i]!; pos[o * 3] = K.pos[i * 3]! * HEAD; pos[o * 3 + 1] = K.pos[i * 3 + 1]! * HEAD + Y0; pos[o * 3 + 2] = K.pos[i * 3 + 2]! * HEAD + Z0; for (let j = 0; j < 3; j++) nor[o * 4 + j] = K.nor[i * 3 + j]!; for (let j = 0; j < 4; j++) { bi[o * 4 + j] = bi[from0 * 4 + j]!; bw[o * 4 + j] = bw[from0 * 4 + j]!; } reg[o] = 129; }
     tone.set(K.tone, v * 4); card.set(K.card, v * 4); dir.set(K.dir, v * 4); for (let i = 0; i < K.idx.length; i++) idx[t + i] = K.idx[i]! + v; v += K.v; t += K.idx.length;
   }
@@ -116,7 +116,7 @@ function geometry(look: Look, lod: 0 | 1, half = false): THREE.BufferGeometry {
     for (let i = f; i < f + L[2]!.v; i++) { if (reg[i] !== 0) continue; const sd = pos[i * 3]! > 0 ? 1 : -1, x = pos[i * 3]! * sd - w0[0], y = pos[i * 3 + 1]! - w0[1], z = pos[i * 3 + 2]! - w0[2], al = x * D[0]! + y * D[1]!; if (al < -0.13 || Math.abs(pos[i * 3]!) < 0.25) continue; const q = (1 - (look.body ? 0.17 : 0.27) * sm(-0.13, -0.02, al)) * (1 - 0.6 * sm(-0.022, 0.012, al)); pos[i * 3] = (w0[0] + al * D[0]! + (x - al * D[0]!) * q) * sd; pos[i * 3 + 1] = w0[1] + al * D[1]! + (y - al * D[1]!) * q; pos[i * 3 + 2] = w0[2] + z * q; }
   }
   if (look.outfit === 3) for (let i = 0; i < L[0]!.v; i++) { const y = pos[i * 3 + 1]!; if (y < 1.53) { const k = (1.53 - y) / 0.08; pos[i * 3]! *= 1 + k * k * 0.75; } } // without a collar the neck runs out into the shoulders
-  reface(look.face, look.chin, !!look.body, pos, nor, reg, (i) => { let w = 0; for (let j = 0; j < 4; j++) if (bi[i * 4 + j] === 4) w += bw[i * 4 + j]! / 255; return w; });
+  reface(look.face, look.chin, look.shape, !!look.body, pos, nor, reg, (i) => { let w = 0; for (let j = 0; j < 4; j++) if (bi[i * 4 + j] === 4) w += bw[i * 4 + j]! / 255; return w; }, lid, ex);
   if (look.build) shape(look, pos, bi, bw, reg);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -167,7 +167,7 @@ const ss1 = (k: number) => { k = Math.min(1, Math.max(0, k)); return k * k * (3 
 const dusts = new Map<number, THREE.Vector3[]>();
 /** Points on the skin between the nose and the lip, in the head's space. */
 function dustOn(look: Look) {
-  const kd = look.age * 10000 + look.body + look.face * 2 + look.chin * 100, old = dusts.get(kd); if (old) return old; const l = meta.parts[look.body ? 'f_face' : 'm_face']![0], sk = skinOf(look.body ? 'f_face' : 'm_face', 0, look.age), p = sk.pos.map((q, i) => q * HEAD + (i % 3 === 1 ? Y0 : i % 3 ? Z0 : 0)), ix = new Uint16Array(data, base + l.idx, l.t * 3), h = meta.rest[look.body ? 'f' : 'm'][B_HEAD]!, k = 1, out: THREE.Vector3[] = [], tri: THREE.Triangle[] = []; reface(look.face, look.chin, !!look.body, p, null, new Uint8Array(data, base + l.reg, l.v), () => 1);
+  const kd = look.age * 10000 + look.body + look.face * 2 + look.chin * 100, old = dusts.get(kd); if (old) return old; const l = meta.parts[look.body ? 'f_face' : 'm_face']![0], sk = skinOf(look.body ? 'f_face' : 'm_face', 0, look.age), p = sk.pos.map((q, i) => q * HEAD + (i % 3 === 1 ? Y0 : i % 3 ? Z0 : 0)), ix = new Uint16Array(data, base + l.idx, l.t * 3), h = meta.rest[look.body ? 'f' : 'm'][B_HEAD]!, k = 1, out: THREE.Vector3[] = [], tri: THREE.Triangle[] = []; reface(look.face, look.chin, 0, !!look.body, p, null, new Uint8Array(data, base + l.reg, l.v), () => 1);
   const at = (i: number) => new THREE.Vector3(p[i * 3]! * k, p[i * 3 + 1]! * k, p[i * 3 + 2]! * k); for (let i = 0; i < l.t; i++) { const t = new THREE.Triangle(at(ix[i * 3]!), at(ix[i * 3 + 1]!), at(ix[i * 3 + 2]!)), z = Math.max(t.a.z, t.b.z, t.c.z), y0 = Math.min(t.a.y, t.b.y, t.c.y), y1 = Math.max(t.a.y, t.b.y, t.c.y); if (z > 0.05 && y1 > 1.60 && y0 < 1.64 && Math.min(Math.abs(t.a.x), Math.abs(t.b.x)) < 0.03) tri.push(t); }
   let s = 5; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647), ray = new THREE.Ray(), hit = new THREE.Vector3(), best = new THREE.Vector3();
   for (let i = 0; i < 70; i++) { const side = i % 5 < 3 ? 1 : -1, x = side * 0.0085 + (r() + r() - 1) * 0.0085, y = 1.6265 - r() * r() * 0.017; ray.origin.set(x, y, 1); ray.direction.set(0, 0, -1); let z = -9; for (const t of tri) if (ray.intersectTriangle(t.a, t.b, t.c, false, hit) && hit.z > z) { z = hit.z; best.copy(hit); } if (z > 0) out.push(best.clone().sub(new THREE.Vector3(h[0], h[1], h[2]))); }

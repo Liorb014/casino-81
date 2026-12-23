@@ -191,6 +191,9 @@ def head(sex):
         else: # the heads of the others: fewer triangles, and every point takes after the nearest one that looks the same way, and
             at, t = fs.simplify(wide.astype(np.float32), T2.astype(np.int32), target_reduction=1 - 5600 / len(T2), agg=3); near = cKDTree(wide).query(at, k=8)[1]; own = normals(at.astype(float), t); good = (openN[near] * own[:, None]).sum(2) > .3; i = near[np.arange(len(at)), np.where(good.any(1), good.argmax(1), 0)]; at = P[i]
         s = {k: x[i] for k, x in raws.items()}; s['P'] = at
+        if eps > .001: # a point that belongs to both sides of the lips looks the way its largest triangles do
+            out0 = normals(at.astype(float), t); wrong = np.abs(at[:, 1] - L) < .012; wrong &= (np.abs(at[:, 0]) > cw * .7) & (at[:, 2] > cz - .008) & ((s['N'] * out0).sum(1) < .45); s['N'] = np.where(wrong[:, None], out0, s['N']); s['oldN'] = np.where(wrong[:, None], out0, s['oldN'])
+            far = np.abs(at[:, 0]) > cw * .88; s['cav'] = np.where(far, 0, s['cav']); s['ao'] = np.where(far & (np.abs(at[:, 1] - L) < .012) & (at[:, 2] > cz - .02), np.maximum(s['ao'], .8), s['ao']) # no dark spots beside the mouth
         ps = [piece(s['P'], s['N'], t.reshape(-1, 3), SKIN, **{k: s[k] for k in ('ao', 'lip', 'cav', 'jaw', 'lid', 'smi', 'old', 'oldN')}), *eyeball(*eyes, seg, rings), helper('helper-upper-teeth', [0, -.0042, -.0012], 0, .8, 0), helper('helper-lower-teeth', [0, -.003, -.005], 1, .6, 0), tongue]
         lv = v if not big else bigger(v, K['eye'], big); ps += lashes(lv, lidB, w - v, *lash) + [brows(P, N, P1 - P, sex, *br)]; out.append(merge(ps)); print('  ', len(t) // 3 if t.ndim == 1 else len(t), 'skin', len(out[-1]['T']), 'in all')
     # from far away: a few triangles

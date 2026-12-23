@@ -237,6 +237,27 @@ def hair(style, f):
             d = I(.010, capf(q, .0058), q[:, 1] - .026 + .10 * np.minimum(0, q[:, 2] + .03) + 1.1 * np.maximum(0, q[:, 2] + .012));  d = d - .0013 * np.sin(np.arctan2(q0[:, 0], q0[:, 2] + .014) * 70)
         elif style == 16: # combed back
             top = ell(q, V(0, .092, .004), V(.066, .040, .086)); nape = ell(q, V(0, -.036, -.066), V(.056, .036, .021)); d = U(.03, capf(q, .010), top); d = U(.02, d, nape); d = d - .0019 * np.sin(q0[:, 0] * 250) * np.clip((q[:, 1] + .02) * 14, 0, 1)
+        elif style == 17: # close to the skin: cut by machine, and rows of thin braids
+            d = capf(q, .0028)
+        elif style == 18: # short on top, faded sides
+            top = I(.014, capf(q, .0135), np.maximum(q[:, 0] - .056, .050 - q[:, 1])); d = U(.008, capf(q, .0026), top)
+        elif style == 19: # swept up over the forehead
+            top = U(.03, ell(q, V(0, .098, .006), V(.060, .040, .080)), ell(q, V(0, .112, .058), V(.052, .036, .036))); top = I(.010, top, .070 - q[:, 1]); d = U(.022, capf(q, .008), top); d = d - .0018 * np.sin(q0[:, 0] * 240) * np.clip((q[:, 1] - .06) * 20, 0, 1)
+        elif style in (22, 23): # long, with a fringe; long, with the top tied up
+            d = capf(q, .013, False); back = I(.02, ell(q, V(0, -.07, -.052), V(.092, .19, .062)), q[:, 2] - .012); back = S(.02, back, ell(q, V(0, -.06, .03), V(.066, .13, .075)))
+            side = U(.02, cone(q, V(.055, .075, .055 if style == 22 else .035), V(.083, .0, .028), .017, .020), cone(q, V(.083, .0, .028), V(.082, -.13, .022), .020, .017), cone(q, V(.082, -.13, .022), V(.07, -.205, .034), .017, .006), cone(q, V(.080, .0, -.004), V(.082, -.170, -.002), .020, .014)); d = U(.025, d, back, side)
+            if style == 22: d = U(.012, d, I(.006, ell(q, V(0, .066, .062), V(.070, .040, .040)), .036 + 2.5 * q[:, 0] ** 2 - q[:, 1]))
+            else: d = U(.010, d, ell(q, V(0, .126, -.092), V(.031, .029, .030)) - .0014 * np.sin(np.arctan2(q0[:, 0], q0[:, 2] + .092) * 7 + q[:, 1] * 260))
+            d = d - .0016 * np.sin(np.arctan2(q[:, 0], q[:, 2] + .3) * 90)
+        elif style == 24: # a ponytail high up
+            d = capf(q, .010, False); d = d - .0014 * np.sin(np.arctan2(q[:, 0], q[:, 1] + .05) * 46)
+            tail = U(.02, sph(q, V(0, .110, -.094), .021), cone(q, V(0, .118, -.108), V(0, .092, -.160), .022, .029), cone(q, V(0, .092, -.160), V(0, -.02, -.178), .029, .028), cone(q, V(0, -.02, -.178), V(0, -.150, -.150), .027, .004)); d = U(.010, d, tail)
+        elif style == 25: # one braid over the shoulder
+            d = capf(q, .012, False); d = d - .0013 * np.sin(np.arctan2(q[:, 0], q[:, 1] + .05) * 46); K = np.array([[.030, -.050, -.088], [.062, -.072, -.066], [.082, -.098, -.030], [.086, -.128, .004], [.080, -.162, .032], [.074, -.200, .050], [.070, -.238, .058], [.068, -.272, .062]]); u = np.linspace(0, 7, 21); c = np.stack([np.interp(u, range(8), K[:, j]) for j in range(3)], 1); d = U(.02, d, sph(q0, V(.022, -.040, -.090), .022))
+            for i, m in enumerate(c): d = U(.004, d, ell(q0, m + V((.0052 if i % 2 else -.0052), 0, .002), V(.0155, .0140, .0140) * (1 - .019 * i)), ell(q0, m + V((-.0052 if i % 2 else .0052), -.007, -.001), V(.0140, .0130, .0130) * (1 - .019 * i)))
+            d = U(.004, d, cone(q0, c[-1] + V(0, -.010, 0), c[-1] + V(0, -.038, .002), .008, .003))
+        elif style == 27: # short in front, long down the neck
+            top = ell(q, V(0, .098, .012), V(.058, .036, .076)); nape = I(.014, ell(q, V(0, -.055, -.068), V(.068, .092, .032)), q[:, 2] + .030); d = U(.03, capf(q, .010), top); d = U(.02, d, nape); d = d - .0016 * np.sin(np.arctan2(q[:, 0], q[:, 2] + .3) * 80)
         else:
             d = capf(q, .010, False); d = d - .0014 * np.sin(np.arctan2(q[:, 0], q[:, 1] + .05) * 46)
             tail = U(.02, sph(q, V(0, .05, -.118), .022), cone(q, V(0, .045, -.13), V(0, -.03, -.165), .024, .030), cone(q, V(0, -.03, -.165), V(0, -.13, -.150), .030, .022), cone(q, V(0, -.13, -.15), V(0, -.215, -.12), .022, .004))
@@ -299,9 +320,9 @@ for f in (0, 1):
     if not f:
         add('m_braid', braid, [-.03, 1.36, .05], [.03, 1.55, .13], .0013, 1500, HAIR, lambda P: one(P, 'head'), .3, True); add('m_braid', bead, [-.02, 1.40, .07], [.02, 1.43, .12], .0012, 140, METAL, lambda P: one(P, 'head'), .4, True)
     hi, lo = list(eyes('_e', J)); PARTS.pop('_e', None); PARTS[f'{s}_head'].append([hi, lo])
-    for st in range(1, 17):
-        lo_y = {4: 1.38, 6: 1.38, 3: 1.50, 7: 1.54, 11: 1.32, 12: 1.38, 14: 1.36}.get(st, 1.56)
-        add(f'{s}_hair{st}', hair(st, f), [-.165, lo_y, -.24], [.165, 1.93 if st in (8, 9, 10, 13) else 1.87, .15], .0036, 2600 if st in (11, 12, 13) else 1700 if st in (3, 4, 7, 8, 14) else 1100, HAIR, lambda P: one(P, 'head'), .25, True)
+    for st in [*range(1, 20), 22, 23, 24, 25, 27]: # the other styles are combed over one of these
+        lo_y = {4: 1.38, 6: 1.38, 3: 1.50, 7: 1.54, 11: 1.32, 12: 1.38, 14: 1.36, 22: 1.38, 23: 1.38, 24: 1.44, 25: 1.30, 27: 1.42}.get(st, 1.56)
+        add(f'{s}_hair{st}', hair(st, f), [-.165, lo_y, -.24], [.165, 1.93 if st in (8, 9, 10, 13) else 1.87, .15], .0036, 2600 if st in (11, 12, 13, 25) else 1700 if st in (3, 4, 7, 8, 14, 22, 23) else 1100, HAIR, lambda P: one(P, 'head'), .25, True)
     HW = lambda P: seg_weights(P, J, ['armL', 'foreL', 'handL', 'armR', 'foreR', 'handR'], f, 9)
     for sd in (1, -1):
         c = ORG * V(sd, 1, 1); add(f'{s}_hands', hand(sd), c - V(.09, .19, .06) - V(max(0, -sd) * .1, 0, 0), c + V(.09, .05, .09) + V(max(0, sd) * .1, 0, 0), .0027, 1100, SKIN, HW, .16)

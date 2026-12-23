@@ -35,10 +35,20 @@ const BEARD: Coat[][] = [
   [{ n: 2300, zone: (a, y, z) => sides(a, y, z, 0.003) * ss(0.0, 0.004, line(z, [0.006, 0.022, 0.04, 0.058, 0.075, 0.095], [0.012, -0.034, -0.066, -0.083, -0.0925, -0.098]) + (a < 0.02 ? 0.006 : 0) - y), len: () => 0.0042, w: 0.0009, seg: 1, rise: 0.4, way: down }],
   [FULL(0.0095, 0.013, 1900), { n: 300, zone: (a, y, z) => chinZone(a, y, z, 0.034) * ss(-0.078, -0.09, y), len: () => 1, w: 0.0016, seg: 5, rise: 0.7, way: down, to: (a, _y, _z, r) => [a * 0.1, -0.13 - r() * 0.008, 0.077 + (r() - 0.5) * 0.01] }],
   [{ n: 3000, zone: (a, y, z) => max(fullZone(a, y, z), stacheZone(a, y, z, 0.031, 0.0125) * 0.9) * 0.85, len: () => 0.0013, w: 0.00075, seg: 1, rise: 0.75, way: down }],
+  [{ n: 760, zone: (a, y, z) => chinZone(a, y, z, 0.02), len: (_, y) => mix(0.007, 0.017, ss(-0.075, -0.1, y)), w: 0.001, seg: 2, rise: 0.36, way: down, fall: 0.4 }, { n: 420, zone: (a, y, z) => chinZone(a, y, z, 0.019) * ss(-0.08, -0.088, y), len: () => 1, w: 0.0013, seg: 5, rise: 0.5, way: down, to: (a, y, _z, r) => [a * 0.05, -0.138 - r() * 0.034 + (y + 0.1) * 0.15, 0.089 + r() * 0.003] }],
+  [{ n: 1150, zone: (a, y, z) => max(ss(0.0042, 0.0026, a) * ss(-0.0675, -0.0695, y) * ss(-0.1, -0.094, y), ss(0.0078, 0.0048, abs(y + 0.1035 - 5.5 * a * a)) * ss(0.043, 0.038, a)) * ss(0.03, 0.045, z), len: () => 0.0068, w: 0.001, seg: 2, rise: 0.35, way: down, fall: 0.3 }],
+  [FULL(0.0075, 0.013, 2200), { n: 520, zone: (a, y, z) => fullZone(a, y, z) * ss(-0.076, -0.088, y) * ss(0.032, 0.05, z), len: () => 1, w: 0.0016, seg: 5, rise: 0.6, way: down, to: (a, y, z, r) => [a * 0.14, -0.134 - r() * 0.036 * (1 - a * 8) + (y + 0.1) * 0.2, 0.084 + r() * 0.006 - (0.075 - z) * 0.08] }],
+  [{ ...FULL(0.015, 0.024, 2300, 0.7), w: 0.0015, seg: 3 }, { n: 620, zone: (a, y, z) => fullZone(a, y, z) * ss(-0.07, -0.085, y) * ss(0.01, 0.035, z), len: () => 1, w: 0.0022, seg: 5, rise: 0.8, way: down, to: (a, y, z, r) => [a * (0.92 + 0.12 * r()), -0.137 - 0.026 * r() * (1 - (a / 0.07) ** 2) + (y + 0.09) * 0.35, 0.086 - (0.075 - z) * 0.55 + r() * 0.008] }],
+  [{ n: 420, zone: (a, y, z) => ss(0.0062, 0.0044, a) * ss(-0.0675, -0.0695, y) * ss(-0.108, -0.102, y) * ss(0.045, 0.055, z), len: () => 0.0078, w: 0.001, seg: 2, rise: 0.36, way: down, fall: 0.3 }],
+  [FULL(0.0095, 0.014, 2000), { n: 520, zone: (a, y, z) => fullZone(a, y, z) * ss(-0.074, -0.086, y) * ss(0.03, 0.048, z), len: () => 1, w: 0.0018, seg: 6, rise: 0.7, way: down, to: (a, y, z, r) => [0.0215 + a * 0.12, -0.152 - r() * 0.032 + (y + 0.1) * 0.2, 0.084 + r() * 0.006 - (0.075 - z) * 0.1] }],
+  [{ n: 4300, zone: (a, y, z) => max(fullZone(a, y, z), stacheZone(a, y, z, 0.031, 0.0125)), len: () => 0.0029, w: 0.00085, seg: 1, rise: 0.55, way: down }],
 ];
 const S = (o: Partial<Coat> & { len: Coat['len'] }): Coat => ({ n: 620, zone: (a, y, z) => stacheZone(a, y, z), w: 0.00095, seg: 2, rise: 0.33, way: out, still: true, fall: 0.25, mess: 0.8, ...o });
 const CURL: V3[] = [[0.003, -0.0505, 0.0955], [0.014, -0.0535, 0.0955], [0.026, -0.0585, 0.0925], [0.037, -0.0605, 0.0868], [0.0455, -0.0568, 0.0825], [0.0485, -0.0505, 0.0808], [0.0462, -0.0455, 0.0815], [0.0425, -0.046, 0.0825]];
 const WAX: V3[] = [[0.003, -0.0515, 0.095], [0.016, -0.0545, 0.0945], [0.029, -0.0572, 0.0905], [0.04, -0.054, 0.085], [0.048, -0.045, 0.0815], [0.0525, -0.0335, 0.081]];
+const HANG: V3[] = [[0.004, -0.0525, 0.0957], [0.017, -0.0555, 0.0945], [0.0295, -0.0625, 0.0895], [0.0345, -0.08, 0.0855], [0.0355, -0.108, 0.082], [0.034, -0.146, 0.08]];
+const SIDE: V3[] = [[0.003, -0.0522, 0.0957], [0.016, -0.0545, 0.0947], [0.0295, -0.0568, 0.0903], [0.0425, -0.0578, 0.0845], [0.056, -0.0572, 0.0785]];
+const HIGH: V3[] = [[0.003, -0.0522, 0.0957], [0.014, -0.0548, 0.095], [0.0265, -0.0565, 0.092], [0.0365, -0.0525, 0.0885], [0.0415, -0.037, 0.0875], [0.0425, -0.012, 0.089]];
 const STACHE: Coat[][] = [
   [],
   [S({ len: (a) => 0.0075 + a * 0.13 })],
@@ -48,10 +58,17 @@ const STACHE: Coat[][] = [
   [S({ len: (a) => 0.0075 + a * 0.12, n: 560 }), S({ n: 620, zone: (a, y, z) => ss(0.0068, 0.0045, abs(a - 0.0335)) * ss(-0.0525, -0.056, y) * ss(-0.116, -0.108, y) * ss(0.045, 0.055, z), len: () => 0.0075, way: () => [0, -1, 0.05], still: false })],
   [S({ n: 1050, zone: (a, y, z) => stacheZone(a, y, z, 0.032, 0.0135), len: (a, y) => 0.0092 + max(0, y + 0.056) * 0.4 + a * 0.15, way: (a) => [0.12 + a * 19, -1, 0.3], rise: 0.5, w: 0.0012, seg: 3, fall: 0.5 })],
   [S({ n: 260, zone: (a, y, z) => stacheZone(a, y, z, 0.027, 0.008), len: () => 0.006 }), S({ n: 250, zone: (a, y, z) => stacheZone(a, y, z, 0.027, 0.008), len: () => 0.7, along: WAX, seg: 6, w: 0.001, rise: 0.3 })],
+  [S({ n: 1100, zone: (a, y, z) => stacheZone(a, y, z, 0.035, 0.0128), len: (_, y) => 0.0082 + max(0, y + 0.056) * 0.38, way: (a) => [0.2 + a * 11, -1, 0.12], rise: 0.4, w: 0.0011 })],
+  [S({ n: 820, zone: (a, y, z) => ss(-0.0004, 0.0012, y - lipTop(a)) * ss(0.0008, -0.0012, y - lipTop(a) - 0.0138 * max(0, 1 - a / 0.0305)) * ss(0.0305, 0.026, a) * ss(0.05, 0.06, z), len: (_, y) => 0.0058 + max(0, y + 0.056) * 0.3, way: (a) => [0.3 + a * 20, -1, 0.1] })],
+  [S({ n: 420, zone: (a, y, z) => stacheZone(a, y, z, 0.029, 0.0075), len: () => 0.007 }), S({ n: 330, zone: (a, y, z) => stacheZone(a, y, z, 0.029, 0.0075), len: () => 0.95, along: HANG, seg: 8, w: 0.0012, rise: 0.3 })],
+  [S({ n: 330, zone: (a, y, z) => stacheZone(a, y, z, 0.027, 0.0065) * ss(0.001, 0.003, a), len: () => 0.0055, way: () => [1, -0.35, 0.1] }), S({ n: 280, zone: (a, y, z) => stacheZone(a, y, z, 0.027, 0.0065) * ss(0.001, 0.003, a), len: () => 0.75, along: SIDE, seg: 6, w: 0.001, rise: 0.3 })],
+  [S({ n: 620, zone: (a, y, z) => stacheZone(a, y, z, 0.029, 0.0062) * ss(0.0036, 0.0056, a), len: () => 0.0052, way: () => [0.9, -0.75, 0.1], w: 0.0009, rise: 0.28 })],
+  [S({ n: 1000, zone: (a, y, z) => stacheZone(a, y, z, 0.031, 0.0125), len: () => 0.0024, w: 0.00085, seg: 1, rise: 0.5, way: down })],
+  [S({ n: 220, zone: (a, y, z) => stacheZone(a, y, z, 0.026, 0.005), len: () => 0.0045 }), S({ n: 210, zone: (a, y, z) => stacheZone(a, y, z, 0.026, 0.005), len: () => 0.85, along: HIGH, seg: 8, w: 0.0009, rise: 0.3 })],
 ];
 /** How much the skin under the hair is darkened by the roots. */
 export function shade(beard: number, stache: number, x: number, y: number, z: number) {
-  const a = abs(x); let k = 0; for (const c of [...(BEARD[beard] ?? []), ...(STACHE[stache] ?? [])]) if (!c.to && !c.along) k = max(k, c.zone(a, y, z) * (beard === 9 && c === BEARD[9]![0] ? 0.3 : c.len(a, y, z) < 0.0055 ? 0.74 : 0.84)); return k;
+  const a = abs(x); let k = 0; for (const c of [...(BEARD[beard] ?? []), ...(STACHE[stache] ?? [])]) if (!c.to && !c.along) k = max(k, c.zone(a, y, z) * (beard === 9 && c === BEARD[9]![0] ? 0.3 : (beard === 16 && c === BEARD[16]![0]) || (stache === 13 && c === STACHE[13]![0]) ? 0.48 : c.len(a, y, z) < 0.0055 ? 0.74 : 0.84)); return k;
 }
 const curve = (p: V3[], s: number): V3 => { const f = cl(s) * (p.length - 1), i = min(p.length - 2, Math.floor(f)), k = f - i, a = p[i]!, b = p[i + 1]!, q = p[max(0, i - 1)]!, c = p[min(p.length - 1, i + 2)]!; return [0, 1, 2].map((j) => { const m0 = (b[j]! - q[j]!) / 2, m1 = (c[j]! - a[j]!) / 2, k2 = k * k, k3 = k2 * k; return (2 * k3 - 3 * k2 + 1) * a[j]! + (k3 - 2 * k2 + k) * m0 + (3 * k2 - 2 * k3) * b[j]! + (k3 - k2) * m1; }) as V3; };
 const unit = (v: V3): V3 => { const l = hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
