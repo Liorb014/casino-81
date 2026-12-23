@@ -183,6 +183,7 @@ export class Poker extends Table {
     for (const p of this.hand) seats[p.seat] = {
       p: p.pid, stack: p.stack, bet: p.bet, n: p.folded ? 0 : p.cards.length, fold: p.folded, last: p.last, won: p.won,
       // Sent to the player, and to everyone only when hands are compared at the end.
+      ...(p.pid === pid ? { put: p.put } : {}), // all that this player has put in during the hand
       ...(p.pid === pid || (open && !p.folded) ? { cards: p.folded && p.pid !== pid ? [] : p.cards } : {}),
       ...(open && !p.folded ? { rank: category(score([...p.cards, ...this.board])) } : {}),
     };

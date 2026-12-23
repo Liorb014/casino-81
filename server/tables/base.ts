@@ -103,7 +103,12 @@ export abstract class Table {
 export abstract class SpotTable extends Table {
   bets = new Map<number, Map<string, number>>();
   result: number | null = null;
+  /** What each player did in this round, so that it can be taken back one step at a time: a chip laid, or all of them cleared. */
+  private steps = new Map<number, ({ spot: string; amt: number } | Map<string, number>)[]>();
+  private step(pid: number, s: { spot: string; amt: number } | Map<string, number>) { const l = this.steps.get(pid) ?? []; l.push(s); if (l.length > 1000) l.shift(); this.steps.set(pid, l); }
   history: number[] = [];
+  /** How many past results are kept. */
+  protected KEEP = 14;
   wins = new Map<number, { stake: number; back: number }>();
   protected abstract SPIN_MS: number;
   protected abstract known(spot: string): boolean;
@@ -122,12 +127,17 @@ export abstract class SpotTable extends Table {
       if ((mine.get(spot) ?? 0) + n > MAX_BET) throw new Refuse('max_bet');
       if (!this.bank.take(pid, n)) throw new Refuse('no_chips');
       mine.set(spot, (mine.get(spot) ?? 0) + n);
-      this.bets.set(pid, mine);
+      this.bets.set(pid, mine); this.step(pid, { spot, amt: n });
       this.ready.delete(pid); if (!this.ready.size) this.until = 0;
     } else if (a.t === 'clear') {
       const s = this.stakeOf(pid);
-      if (s) { this.bank.settle(pid, s, s); this.bets.delete(pid); }
+      if (s) { this.bank.settle(pid, s, s); this.step(pid, this.bets.get(pid)!); this.bets.delete(pid); }
       this.ready.delete(pid); if (!this.ready.size) this.until = 0;
+    } else if (a.t === 'undo') {
+      const l = this.steps.get(pid), s = l?.at(-1); if (!s) throw new Refuse('not_now');
+      if (s instanceof Map) { let sum = 0; for (const v of s.values()) sum += v; if (!this.bank.take(pid, sum)) throw new Refuse('no_chips'); this.bets.set(pid, s); }
+      else { const mine = this.bets.get(pid)!, left = mine.get(s.spot)! - s.amt; this.bank.settle(pid, s.amt, s.amt); if (left) mine.set(s.spot, left); else mine.delete(s.spot); if (!mine.size) this.bets.delete(pid); }
+      l!.pop(); this.ready.delete(pid); if (!this.ready.size) this.until = 0;
     } else if (a.t === 'ready') {
       if (!this.bets.has(pid)) throw new Refuse('no_bet');
       this.ready.add(pid); if (!this.until && this.solo === null) this.until = now + this.IDLE_MS;
@@ -151,16 +161,17 @@ export abstract class SpotTable extends Table {
           this.bank.settle(pid, stake, back);
           this.wins.set(pid, { stake, back });
         }
-        this.history = [this.result!, ...this.history].slice(0, 14);
+        this.history = [this.result!, ...this.history].slice(0, this.KEEP);
         this.show(now);
       } else {
-        this.bets.clear(); this.wins.clear(); this.ready.clear(); this.phase = 'bet'; this.until = 0; this.round++;
+        this.bets.clear(); this.steps.clear(); this.wins.clear(); this.ready.clear(); this.phase = 'bet'; this.until = 0; this.round++;
       }
       this.dirty = true;
     }
   }
-  view(_pid: number, now: number) {
+  view(pid: number, now: number) {
     return {
+      undo: this.phase === 'bet' && !!this.steps.get(pid)?.length,
       phase: this.phase, left: this.phase === 'spin' ? this.left(now) : this.soon(now), round: this.round, history: this.history,
       total: this.phase === 'spin' ? this.SPIN_MS : 0,
       result: this.phase === 'bet' ? null : this.result, // drawn only after betting has closed
