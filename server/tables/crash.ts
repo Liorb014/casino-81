@@ -8,7 +8,6 @@ export class Crash extends Table {
   history: number[] = [];
   private start = 0;
   private point = 1;
-  private BET_MS = 10_000;
 
   busy() { return this.bets.size > 0 && this.phase !== 'show'; }
   act(pid: number, a: any, now: number) {
@@ -27,19 +26,17 @@ export class Crash extends Table {
       if ((b?.amt ?? 0) + n > CRASH_BET) throw new Refuse('max_fly');
       if (!this.bank.take(pid, n)) throw new Refuse('no_chips');
       if (b) b.amt += n; else this.bets.set(pid, { amt: n, auto: this.auto(a.auto), out: 0, won: 0 });
-      this.ready.delete(pid);
-      if (!this.until && this.solo === null) this.until = now + this.BET_MS;
+      this.ready.delete(pid); if (!this.ready.size) this.until = 0;
     } else if (a.t === 'auto') {
       const b = this.bets.get(pid);
       if (b) b.auto = this.auto(a.auto);
     } else if (a.t === 'clear') {
       const b = this.bets.get(pid);
       if (b) { this.bank.settle(pid, b.amt, b.amt); this.bets.delete(pid); }
-      this.ready.delete(pid);
-      if (!this.bets.size) this.until = 0;
+      this.ready.delete(pid); if (!this.ready.size) this.until = 0;
     } else if (a.t === 'ready') {
       if (!this.bets.has(pid)) throw new Refuse('no_bet');
-      this.ready.add(pid);
+      this.ready.add(pid); if (!this.until && this.solo === null) this.until = now + this.IDLE_MS;
     } else throw new Refuse('unknown');
     this.dirty = true;
   }
@@ -79,14 +76,14 @@ export class Crash extends Table {
         else this.bank.settle(pid, b.amt, 0);
       }
       this.history = [this.point, ...this.history].slice(0, 14);
-      this.phase = 'show'; this.until = now + 8500; this.dirty = true;
-    } else if (now >= this.until) {
-      this.bets.clear(); this.phase = 'bet'; this.until = 0; this.round++; this.dirty = true;
+      this.show(now);
+    } else if (this.seen(this.bets.keys(), now)) {
+      this.bets.clear(); this.ready.clear(); this.phase = 'bet'; this.until = 0; this.round++; this.dirty = true;
     }
   }
   view(pid: number, now: number) {
     return {
-      phase: this.phase, left: this.left(now), round: this.round, history: this.history, ready: [...this.ready],
+      phase: this.phase, left: this.soon(now), round: this.round, history: this.history, ready: [...this.ready],
       air: this.phase === 'fly' ? now - this.start : 0,
       end: this.phase === 'show' ? this.point : null,
       auto: this.bets.get(pid)?.auto ?? 0,

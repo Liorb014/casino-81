@@ -9,7 +9,7 @@ import { Purse, rng } from './helpers.ts';
 // "As Kh" -> card numbers. Suits: s h d c.
 const C = (t: string) => t.split(' ').map((x) => 'A23456789TJQK'.indexOf(x[0]!) + 13 * 'shdc'.indexOf(x[1]!));
 const make = (chips: number[], solo: number | null = null) => { const ids = chips.map((_, i) => i + 1), b = new Purse(ids); chips.forEach((c, i) => b.chips.set(i + 1, c)); const t = new Poker(1, 'poker', 0, solo, b, rng); ids.forEach((p) => t.sit(p, p - 1)); return { b, t }; };
-const run = (t: Poker, n: number, stop: () => boolean) => { const end = n + 600_000; while (!stop() && n < end) { n += 50; t.tick(n); } expect(stop()).toBe(true); return n; };
+const run = (t: Poker, n: number, stop: () => boolean) => { const end = n + 600_000; while (!stop() && n < end) { n += 50; if (t.phase === 'wait') for (const p of t.seats) if (p && !t.out.has(p) && !t.ready.has(p)) t.act(p, { t: 'ready' }, n); t.tick(n); } expect(stop()).toBe(true); return n; };
 const who = (t: Poker) => t.hand[t.turn]?.pid ?? -1;
 
 describe('poker hands', () => {
@@ -43,22 +43,28 @@ describe('poker table', () => {
     expect([...b.chips.values()]).toEqual([300, 400, 700]); // aces take 300, kings the 400 on the side
     expect((t.view(99, n) as any).seats[0].cards).toEqual(C('Ah Ad'));
   });
+  it('has no clock: the hand, the turn and the results wait, and only an idle player who holds up others is passed over', () => {
+    const idle = (t: Poker, n: number, ms: number) => { for (const e = n + ms; n < e; n += 200) t.tick(n); return n; };
+    const { t } = make([1000], 1); let n = idle(t, 0, 900_000); expect(t.phase).toBe('wait'); t.act(1, { t: 'ready' }, n); n = run(t, n, () => who(t) === 1); n = idle(t, n, 900_000); expect(who(t)).toBe(1); expect((t.view(1, n) as any).left).toBe(0);
+    t.act(1, { t: 'fold' }, n); n = run(t, n, () => t.phase === 'show'); n = idle(t, n, 900_000); expect(t.phase).toBe('show'); t.skip(1, n); n = idle(t, n, 600); expect(t.phase).toBe('pre'); // straight into the next hand
+    const { t: u } = make([1000, 1000]); n = idle(u, 0, 900_000); expect(u.phase).toBe('wait'); u.act(1, { t: 'ready' }, n); n = idle(u, n, 100_000); expect(u.phase).toBe('wait'); expect(u.out.size).toBe(0); u.act(2, { t: 'ready' }, n); n = run(u, n, () => u.turn >= 0); const p = who(u); n = idle(u, n, 100_000); expect(who(u)).toBe(p); n = idle(u, n, 30_000); expect(u.out.has(p)).toBe(true);
+  });
   it('sits out a player who runs out of time, and folds one who gets up', () => {
     const { t } = make([1000, 1000]); let n = run(t, 0, () => t.turn >= 0); const p = who(t); n = run(t, n, () => t.phase === 'show'); expect(t.out.has(p)).toBe(true);
-    n = run(t, n, () => t.phase === 'wait'); for (let i = 0; i < 400; i++) t.tick((n += 50)); expect(t.phase).toBe('wait'); t.act(p, { t: 'ready' }, n);
+    for (const x of [1, 2]) t.skip(x, n); n = run(t, n, () => t.phase === 'wait'); for (let i = 0; i < 400; i++) t.tick((n += 50)); expect(t.phase).toBe('wait'); t.act(p, { t: 'ready' }, n);
     n = run(t, n, () => t.turn >= 0); const q = who(t) === 1 ? 2 : 1; t.leave(q, n); n = run(t, n, () => t.phase === 'show'); expect(t.wins.get(q)!.back).toBe(0);
   });
   it('never makes or loses a chip in thousands of random hands, alone against the dealer or with others', () => {
     for (const solo of [null, 1]) {
       const { b, t } = make(solo ? [50_000] : [3000, 5000, 800, 12_000, 2500, 9000], solo); let n = 0, hands = 0, house = 0, last = 0; const total = [...b.chips.values()].reduce((a, c) => a + c, 0), N = solo ? 400 : 2500;
       while (hands < N) {
-        n += 400; const was = t.phase; t.tick(n);
+        n += 400; if (t.phase === 'show') for (const p of b.chips.keys()) t.skip(p, n); const was = t.phase; t.tick(n);
         if (was !== 'show' && t.phase === 'show') { hands++; const s = [...t.wins.values()]; house += s.reduce((a, w) => a + w.stake - w.back, 0); expect(t.board.length === 0 || t.board.length >= 3).toBe(true); expect(new Set([...t.board, ...t.hand.flatMap((p) => p.cards)]).size).toBe(t.board.length + t.hand.length * 2); }
         if (t.phase === 'wait') { if (solo && b.chips.get(1)! < 100) { b.chips.set(1, b.chips.get(1)! + 5000); house -= 5000; } for (const p of b.chips.keys()) t.act(p, { t: 'ready' }, n); if (!solo && [...b.chips.values()].filter((c) => c >= 50).length < 3) break; }
         const p = t.hand[t.turn]; if (p && p.pid > 0 && t.phase !== 'show') { const v = (t.view(p.pid, n) as any).can, r = rng(10); t.act(p.pid, r < 2 && v.max > t.cur ? { t: 'raise', to: r ? v.min : v.max } : v.call ? { t: r > 7 ? 'fold' : 'call' } : { t: 'check' }, n); last = n; }
         if (n - last > 400_000) throw new Error('stuck in ' + t.phase);
       }
-      n = run(t, n, () => t.phase === 'wait'); expect([...b.chips.values()].reduce((a, c) => a + c, 0)).toBe(total - house); if (!solo) expect(house).toBe(0); expect([...b.play.values()].every((v) => v === 0)).toBe(true);
+      for (const p of b.chips.keys()) t.skip(p, n); n = run(t, n, () => t.phase === 'wait'); expect([...b.chips.values()].reduce((a, c) => a + c, 0)).toBe(total - house); if (!solo) expect(house).toBe(0); expect([...b.play.values()].every((v) => v === 0)).toBe(true);
     }
   });
 });

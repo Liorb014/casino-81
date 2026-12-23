@@ -149,8 +149,8 @@ describe('roulette', () => {
     expect((t.view(1, 0) as any).result).toBe(null);
     expect(() => t.act(1, { t: 'bet', spot: 'constructor', amt: 10 }, 0)).toThrow('bad_bet');
     expect(() => t.act(1, { t: 'bet', spot: 'n1', amt: -10 }, 0)).toThrow('bad_amount');
-    t.tick(22_000); expect(t.phase).toBe('spin'); expect(() => t.act(1, { t: 'bet', spot: 'n17', amt: 10 }, 0)).toThrow('closed');
-    t.tick(40_000); expect(b.chips.get(1)).toBe(1350); expect(b.chips.get(2)).toBe(990);
+    t.tick(900_000); expect(t.phase).toBe('bet'); t.act(1, { t: 'ready' }, 900_000); t.tick(1_000_000); expect(t.phase).toBe('bet'); t.tick(1_020_000); expect(t.phase).toBe('spin'); // no clock, except for somebody who keeps others waiting expect(() => t.act(1, { t: 'bet', spot: 'n17', amt: 10 }, 0)).toThrow('closed');
+    t.tick(1_040_000); expect(b.chips.get(1)).toBe(1350); expect(b.chips.get(2)).toBe(990); expect(t.phase).toBe('show'); t.skip(1, 1_041_000); t.tick(1_100_000); expect(t.phase).toBe('show'); t.skip(2, 1_100_000); t.tick(1_100_050); expect(t.phase).toBe('bet');
   });
 });
 describe('wheel of fortune', () => {
@@ -158,7 +158,7 @@ describe('wheel of fortune', () => {
     expect(SLICES.length).toBe(54); expect(SYMBOLS.map((s) => SLICES.filter((x) => x === s).length)).toEqual([24, 15, 7, 4, 2, 1, 1]);
     const i = SLICES.indexOf('20'), b = new Purse([1]); const t = new FortuneWheel(1, 'wheel', 0, 1, b, () => i); t.sit(1);
     t.act(1, { t: 'bet', spot: '20', amt: 10 }, 0); t.tick(99_000); expect(t.phase).toBe('bet'); // alone: waits for the player
-    t.act(1, { t: 'ready' }, 0); t.tick(99_000); t.tick(199_000); expect(b.chips.get(1)).toBe(990 + 210); expect(PAYS['20']).toBe(20);
+    t.act(1, { t: 'ready' }, 0); t.tick(99_000); t.tick(199_000); expect(b.chips.get(1)).toBe(990 + 210); t.tick(9_000_000); expect(t.phase).toBe('show'); t.skip(1, 9_000_000); t.tick(9_000_050); expect(t.phase).toBe('bet'); expect(PAYS['20']).toBe(20);
   });
 });
 describe('81x on crash', () => {
@@ -168,11 +168,11 @@ describe('81x on crash', () => {
   it('pays who got out in time, hides the end, takes the rest', () => {
     const b = new Purse([1, 2, 3]); const t = new Crash(1, 'crash', 0, null, b, at(3)); for (const p of [1, 2, 3]) t.sit(p);
     t.act(1, { t: 'bet', amt: 100 }, 0); t.act(2, { t: 'bet', amt: 100, auto: 2.5 }, 0); t.act(3, { t: 'bet', amt: 100 }, 0);
-    t.tick(10_000); expect(t.phase).toBe('fly'); expect((t.view(1, 10_001) as any).end).toBe(null); expect(JSON.stringify(t.view(1, 10_001))).not.toContain('"point"');
+    t.tick(9_999); expect(t.phase).toBe('bet'); for (const p of [1, 2, 3]) t.act(p, { t: 'ready' }, 9_999); t.tick(10_000); expect(t.phase).toBe('fly'); expect((t.view(1, 10_001) as any).end).toBe(null); expect(JSON.stringify(t.view(1, 10_001))).not.toContain('"point"');
     t.act(1, { t: 'cash' }, 10_000 + timeOf(2) + 1);
     expect(() => t.act(3, { t: 'cash' }, 10_000 + timeOf(3) + 5)).toThrow('too_late');
     t.tick(10_000 + timeOf(3) + 60);
-    expect([...b.chips.values()]).toEqual([1100, 1150, 900]); expect((t.view(1, 0) as any).end).toBe(3);
+    expect([...b.chips.values()]).toEqual([1100, 1150, 900]); expect((t.view(1, 0) as any).end).toBe(3); t.tick(110_000); expect(t.phase).toBe('show'); for (const p of [1, 2, 3]) t.skip(p, 110_000); t.tick(110_050); expect(t.phase).toBe('bet');
   });
   it('pays everyone 81 times when it reaches the top', () => {
     const b = new Purse([1], 20_000); const t = new Crash(1, 'crash', 0, 1, b, () => 2 ** 40 - 1); t.sit(1);
@@ -186,6 +186,6 @@ describe('81x on crash', () => {
   });
   it('takes the chips out when the player gets up in flight', () => {
     const b = new Purse([1]); const t = new Crash(1, 'crash', 0, null, b, at(50)); t.sit(1);
-    t.act(1, { t: 'bet', amt: 100 }, 0); t.tick(10_000); t.leave(1, 10_000 + timeOf(4) + 1); expect(b.chips.get(1)).toBe(1300);
+    t.act(1, { t: 'bet', amt: 100 }, 0); t.act(1, { t: 'ready' }, 0); t.tick(10_000); t.leave(1, 10_000 + timeOf(4) + 1); expect(b.chips.get(1)).toBe(1300);
   });
 });

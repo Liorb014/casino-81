@@ -74,8 +74,22 @@ export abstract class Table {
   handOver(pid: number, now: number): boolean { if (!this.pending(pid)) return false; this.bots.add(pid); this.botTurn(pid, now); this.dirty = true; return true; }
   /** The bot has just taken over, maybe in the middle of this player's turn. */
   protected botTurn(_pid: number, _now: number) { /* most games have no turns */ }
-  /** Alone at a table there is no need to wait until the results are over. */
-  skip(pid: number, now: number) { if (this.phase === 'show' && this.solo === pid && this.until > now) { this.until = now; this.dirty = true; } }
+  /** No game has a clock: everything goes on when the players say so. Only somebody who keeps others waiting is passed over after this long. */
+  protected readonly IDLE_MS = 120_000;
+  protected showAt = 0;
+  /** Whether anybody else at the table is waiting for this player. */
+  protected waited(pid: number) { return this.people().some((p) => p !== pid && this.bank.connected(p)); }
+  /** The results stay until everybody who was in the round has seen them. */
+  protected seen(who: Iterable<number>, now: number) {
+    const here = [...who].filter((p) => this.has(p) && this.bank.connected(p)), slow = here.filter((p) => !this.ready.has(p));
+    if (!here.length) return now - this.showAt > 9000;
+    return !slow.length || (now - this.showAt >= this.IDLE_MS && slow.every((p) => this.waited(p)));
+  }
+  protected show(now: number) { this.phase = 'show'; this.showAt = now; this.until = now + this.IDLE_MS; this.ready.clear(); this.dirty = true; }
+  /** The player has seen the results and wants the next round. */
+  skip(pid: number, _now: number) { if (this.phase === 'show' && this.has(pid)) { this.ready.add(pid); this.dirty = true; } }
+  /** What is left before an idle player is passed over, told only near its end and only when others are waiting. */
+  protected soon(now: number) { const l = this.left(now); return l < 20_000 && this.people().length > 1 ? l : 0; }
   /** True while closing the table would lose somebody's bet. */
   abstract busy(): boolean;
   abstract act(pid: number, a: any, now: number): void;
@@ -91,9 +105,7 @@ export abstract class SpotTable extends Table {
   result: number | null = null;
   history: number[] = [];
   wins = new Map<number, { stake: number; back: number }>();
-  protected abstract BET_MS: number;
   protected abstract SPIN_MS: number;
-  protected SHOW_MS = 9500;
   protected abstract known(spot: string): boolean;
   protected abstract draw(): number;
   /** How many times the stake comes back, the stake included; 0 when the bet lost. */
@@ -111,16 +123,14 @@ export abstract class SpotTable extends Table {
       if (!this.bank.take(pid, n)) throw new Refuse('no_chips');
       mine.set(spot, (mine.get(spot) ?? 0) + n);
       this.bets.set(pid, mine);
-      this.ready.delete(pid);
-      if (!this.until && this.solo === null) this.until = now + this.BET_MS;
+      this.ready.delete(pid); if (!this.ready.size) this.until = 0;
     } else if (a.t === 'clear') {
       const s = this.stakeOf(pid);
       if (s) { this.bank.settle(pid, s, s); this.bets.delete(pid); }
-      this.ready.delete(pid);
-      if (!this.bets.size) this.until = 0;
+      this.ready.delete(pid); if (!this.ready.size) this.until = 0;
     } else if (a.t === 'ready') {
       if (!this.bets.has(pid)) throw new Refuse('no_bet');
-      this.ready.add(pid);
+      this.ready.add(pid); if (!this.until && this.solo === null) this.until = now + this.IDLE_MS;
     } else throw new Refuse('unknown');
     this.dirty = true;
   }
@@ -132,7 +142,7 @@ export abstract class SpotTable extends Table {
       if (!early && !(this.until && now >= this.until)) return;
       this.result = this.draw();
       this.phase = 'spin'; this.until = now + this.SPIN_MS; this.ready.clear(); this.dirty = true;
-    } else if (now >= this.until) {
+    } else if (this.phase === 'spin' ? now >= this.until : this.seen(this.wins.keys(), now)) {
       if (this.phase === 'spin') {
         this.wins.clear();
         for (const [pid, m] of this.bets) {
@@ -142,16 +152,16 @@ export abstract class SpotTable extends Table {
           this.wins.set(pid, { stake, back });
         }
         this.history = [this.result!, ...this.history].slice(0, 14);
-        this.phase = 'show'; this.until = now + this.SHOW_MS;
+        this.show(now);
       } else {
-        this.bets.clear(); this.wins.clear(); this.phase = 'bet'; this.until = 0; this.round++;
+        this.bets.clear(); this.wins.clear(); this.ready.clear(); this.phase = 'bet'; this.until = 0; this.round++;
       }
       this.dirty = true;
     }
   }
   view(_pid: number, now: number) {
     return {
-      phase: this.phase, left: this.left(now), round: this.round, history: this.history,
+      phase: this.phase, left: this.phase === 'spin' ? this.left(now) : this.soon(now), round: this.round, history: this.history,
       total: this.phase === 'spin' ? this.SPIN_MS : 0,
       result: this.phase === 'bet' ? null : this.result, // drawn only after betting has closed
       bets: [...this.bets].flatMap(([p, m]) => [...m].map(([spot, amt]) => [p, spot, amt])),

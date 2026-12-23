@@ -20,7 +20,6 @@ export class Poker extends Table {
   out = new Set<number>();
   private deck: number[] = [];
   private step: (() => void) | null = null;
-  private TURN_MS = 25_000;
   private stacked: number[] | null = null;
   wins = new Map<number, { stake: number; back: number }>();
 
@@ -99,13 +98,13 @@ export class Poker extends Table {
   }
   override pending(pid: number) { return this.busy() && this.hand.some((p) => p.pid === pid && !p.folded); }
   protected override botTurn(pid: number, now: number) { if (this.hand[this.turn]?.pid === pid) this.give(this.turn, now); }
-  private give(i: number, now: number, held = false) {
+  private give(i: number, now: number) {
     this.turn = i; const p = this.hand[i]!;
     if (p.pid === DEALER) return this.after(1100 + this.rng(1200), now, () => this.dealerPlays(p, this.until));
     if (this.bots.has(p.pid)) return this.after(1300, now, () => this.dealerPlays(p, this.until, true));
     const quick = !this.bank.connected(p.pid) || p.pid === -1;
-    this.after(held ? this.bank.hold!(p.pid) + 1500 : quick ? 2500 : this.TURN_MS, now, () => {
-      if (!held && (this.bank.hold?.(p.pid) ?? 0) > 0) return this.give(i, this.until, true); // away for a moment: the hand waits
+    this.after(quick ? 2500 : this.IDLE_MS, now, () => {
+      if (!quick && (!this.waited(p.pid) || (this.bank.hold?.(p.pid) ?? 0) > 0)) return this.give(i, this.until); // nobody is waiting, or the player is away for a moment
       this.out.add(p.pid);
       this.play(p, this.cur > p.bet ? 'fold' : 'check', 0, this.until);
     });
@@ -136,8 +135,7 @@ export class Poker extends Table {
     }
     this.wins.clear();
     for (const p of this.hand) { p.bet = 0; if (p.pid === DEALER) continue; this.bank.settle(p.pid, p.put, p.won); if (p.put) this.wins.set(p.pid, { stake: p.put, back: p.won }); }
-    this.phase = 'show';
-    this.after(this.shown ? 11_000 : 5500, now, () => { this.hand = []; this.board = []; this.wins.clear(); this.shown = false; this.phase = 'wait'; this.until = 0; this.step = null; this.round++; this.dirty = true; });
+    const others = [...this.ready].filter((p) => !this.wins.has(p)); this.show(now); this.step = null; for (const p of others) this.ready.add(p); // whoever came back during the hand is still in
   }
   /** The dealer knows only its own two cards and the board, like any player, and guesses how good they are by trying out what could come. */
   private dealerPlays(p: P, now: number, calm = false) {
@@ -168,8 +166,13 @@ export class Poker extends Table {
     if (this.phase === 'wait') {
       const n = this.ready2();
       if (this.solo !== null) { if (n.length && this.ready.has(n[0]!.pid)) this.deal(now); return; }
-      if (n.length < 2) { if (this.until) { this.until = 0; this.dirty = true; } return; }
-      if (!this.until) { this.until = now + 5000; this.dirty = true; } else if (now >= this.until) this.deal(now);
+      const slow = n.filter((x) => !this.ready.has(x.pid));
+      if (n.length < 2 || slow.length === n.length) { if (this.until) { this.until = 0; this.dirty = true; } return; }
+      if (!slow.length) this.deal(now); else if (!this.until) { this.until = now + this.IDLE_MS; this.dirty = true; } else if (now >= this.until) { for (const x of slow) this.out.add(x.pid); this.until = 0; this.dirty = true; }
+      return;
+    }
+    if (this.phase === 'show') { // whoever asked for the next hand is dealt into it at once
+      if (this.seen(this.wins.keys(), now)) { this.hand = []; this.board = []; this.wins.clear(); this.shown = false; this.phase = 'wait'; this.until = 0; this.round++; this.dirty = true; }
       return;
     }
     while (this.step && now >= this.until) { const f = this.step; this.step = null; f(); this.dirty = true; }
@@ -184,7 +187,7 @@ export class Poker extends Table {
       ...(open && !p.folded ? { rank: category(score([...p.cards, ...this.board])) } : {}),
     };
     return {
-      phase: this.phase, left: this.left(now), round: this.round, board: this.board, pot: this.hand.reduce((a, p) => a + p.put, 0), cur: this.cur, button: this.hand.length ? this.button : -1,
+      phase: this.phase, left: this.phase === 'wait' || this.phase === 'show' || (me && me.pid !== DEALER) ? this.soon(now) : 0, round: this.round, board: this.board, pot: this.hand.reduce((a, p) => a + p.put, 0), cur: this.cur, button: this.hand.length ? this.button : -1,
       turn: me && this.busy() ? me.seat : -1, seats, ready: [...this.ready], out: [...this.out],
       can: mine ? { call: Math.min(this.cur - mine.bet, mine.stack), min: Math.min(mine.bet + mine.stack, this.cur + this.minRaise), max: this.hand.some((q) => q !== mine && !q.folded && q.stack > 0) ? mine.bet + mine.stack : 0 } : null,
       wins: [...this.wins].map(([p, w]) => [p, w.stake, w.back]),

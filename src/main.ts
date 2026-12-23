@@ -143,7 +143,7 @@ function remember(m: any) {
 /** Says how the round ended for this player, in every game alike. After a loss there is a button for the reason, for whoever wants it. */
 const lostBox = el<HTMLDivElement>('<div id="lost" class="glass" role="status" hidden></div>'); let lostT = 0;
 function result(kind: 'win' | 'lose' | 'push', text: string, ms: number, high = false) {
-  toast.classList.remove('on'); lostBox.className = `glass ${kind}`; lostBox.innerHTML = `<b>${text}</b>`; lostBox.classList.toggle('mid', !high && W.view.mode !== 'close'); lostBox.hidden = false; clearTimeout(lostT); lostT = window.setTimeout(() => (lostBox.hidden = true), ms);
+  toast.classList.remove('on'); lostBox.className = `glass ${kind}`; lostBox.innerHTML = `<b>${text}</b>`; lostBox.classList.toggle('mid', !high && W.view.mode !== 'close'); lostBox.hidden = false; clearTimeout(lostT); lostT = ms > 1e6 ? window.setTimeout(() => lostBox.classList.remove('mid'), 3500) /* it stays until the player goes on, so it moves up and leaves the table in view */ : window.setTimeout(() => (lostBox.hidden = true), ms);
 }
 function lost(t: TableView, m: any, n: number, ms: number, g: string = t.info.game) {
   const seat = Math.max(0, me()?.pub.seat ?? 0); result('lose', tr('הפסדת {0}', money(n)), ms, g === 'slots'); const b = el<HTMLButtonElement>(`<button class="btn">${tr('למה?')}</button>`); lostBox.append(b);
@@ -151,7 +151,7 @@ function lost(t: TableView, m: any, n: number, ms: number, g: string = t.info.ga
 }
 /** The end of a round: `stake` was put down and `back` came back. */
 function ended(t: TableView, m: any, stake: number, back: number, high = false) {
-  const d = back - stake, stay = t.info.game === 'blackjack' && t.msg?.s.phase === 'show' ? 9e8 : 0; // blackjack waits for the player, and so does its message
+  const d = back - stake, stay = !high && t.msg?.s.phase === 'show' ? 9e8 : 0; // the table waits for the player, and so does its message
   if (d < 0) lost(t, m, -d, stay || (high ? 5000 : 9500)); else if (d > 0) result('win', tr('זכית ב-{0}', money(d)), stay || (high ? 4500 : 5500), high); else result('push', tr('תיקו, ההימור חזר'), stay || 4000, high);
 }
 function after(m: any) {
@@ -160,7 +160,7 @@ function after(m: any) {
     const x = s.m[me()?.pub.seat ?? 0]; if (x?.p !== W.me) return draw(); if (x.back === null) { lastTurn = 'g' + x.n; lostBox.hidden = true; } else if (lastTurn !== 's' + x.n) { const live = lastTurn === 'g' + x.n; lastTurn = 's' + x.n; if (live) ended(t, m, x.bet, x.back, true); } return draw();
   }
   if (t.info.game === 'poker' && s.turn >= 0 && s.seats[s.turn]?.p === W.me) { const q = 't' + k + s.phase + s.cur + s.pot; if (lastTurn !== q) { lastTurn = q; W.view.cine = false; W.view.self = 0; sound.turn(); if (settings.vibrate) navigator.vibrate?.(60); } }
-  if ((s.phase === 'spin' || s.phase === 'deal' || (s.phase === 'bet' && t.info.game === 'blackjack') || s.phase === 'pre' || (s.phase === 'fly' && lastTurn[0] !== 'c')) && !lostBox.hidden) lostBox.hidden = true;
+  if ((s.phase === 'spin' || s.phase === 'deal' || s.phase === 'bet' || s.phase === 'wait' || s.phase === 'pre' || (s.phase === 'fly' && lastTurn[0] !== 'c')) && !lostBox.hidden) lostBox.hidden = true;
   if (s.phase === 'show' && lastTurn !== 'w' + k) {
     if (t.info.game === 'roulette') { const n = s.result as number, c = colorOf(n); setTimeout(() => callOut(n ? `${n}, ${c === 'red' ? 'אדום' : 'שחור'}` : 'אפס', n ? `${n}, ${c}` : 'zero'), 350); }
     lastTurn = 'w' + k; let stake = 0, back = 0; if (t.info.game === 'crash') { const b = s.bets.find((x: any) => x[0] === W.me); if (b && !b[2]) { stake = b[1]; } else stake = back = 0; } else { const w = s.wins.find((x: any) => x[0] === W.me); if (w) { stake = w[1]; back = w[2]; } }
@@ -209,9 +209,9 @@ function paint() {
         if (max > min) bar.push(`<div class="row raise"><button class="btn" data-to="${half}">${tr('חצי קופה')}</button><button class="btn" data-to="${full}">${tr('קופה')}</button><button class="btn" data-to="${max}">${tr('הכול')}</button><input type="range" id="raise" dir="ltr" min="${min}" max="${max}" step="1" value="${raiseTo}" aria-label="${tr('הסכום')}"></div>`);
         row = `<button class="btn red" data-a="fold">${tr('לוותר')}</button><button class="btn green" data-a="${call ? 'call' : 'check'}">${call ? tr('להשוות {0}', money(call)) : tr("צ'ק")}</button>${max ? `<button class="btn go" data-raise data-first="${first ? 1 : ''}">${raiseText(first)}</button>` : ''}`;
       } else if (wait && chips < 50) line = tr("צריך לפחות {0} צ'יפים", 50);
-      else if (wait && t.info.solo) { line = ready ? tr('מחלקים קלפים') : tr('היד הבאה'); row = ready ? '' : `<button class="btn go" data-a="ready">${tr('לחלק קלפים')}</button>`; }
+      else if (wait && !out && (t.info.solo || others)) { line = ready ? tr(others ? 'ממתינים לשאר השחקנים' : 'מחלקים קלפים') : tr('היד הבאה'); row = (others ? leave : '') + (ready ? '' : `<button class="btn go" data-a="ready">${tr('לחלק קלפים')}</button>`); }
       else if (out && !(my && !my.fold && !wait)) { line = tr('יושבים בצד'); row = `<button class="btn go" data-a="ready">${tr('לחזור למשחק')}</button>`; }
-      else if (wait) { line = tr(others ? 'היד הבאה מתחילה עוד רגע' : 'ממתינים לעוד שחקן'); row = (others ? leave : `<button class="btn go" data-solo="poker">${tr('לשחק מול הדילר')}</button>`); }
+      else if (wait) { line = tr('ממתינים לעוד שחקן'); row = `<button class="btn go" data-solo="poker">${tr('לשחק מול הדילר')}</button>`; }
       else if (S.phase !== 'show' && S.turn >= 0) line = `<span>${S.turn === 6 ? tr('הדילר משחק') : tr('התור של {0}', names(S.seats[S.turn].p))}</span>`;
       if (my?.cards?.length && !my.fold && !wait) { const all = [...my.cards, ...S.board], n = all.length >= 5 ? tr(HAND_NAMES[category(score(all))]!) : rankOf(my.cards[0]) === rankOf(my.cards[1]) ? tr('זוג') : ''; if (n && !big) line = `<span class="hand">${n}</span>` + line; }
       if (!wait && S.phase !== 'show') line += `<span>${tr('הקופה: {0}', `<b>${money(S.pot)}</b>`)}</span>`;
@@ -228,8 +228,8 @@ function paint() {
       if (can) { line = my ? (ready ? tr('ממתינים לשאר השחקנים') : tr('ההימורים שלך: {0}', `<b>${money(my)}</b>`)) : tr(g === 'roulette' ? "בחרו צ'יפ ולחצו על המקום בשולחן" : "בחרו צ'יפ ולחצו על סמל בשולחן"); bar.push(chipRow(true)); row = again(!!my) + (my ? `<button class="btn" data-a="clear">${tr('ניקוי')}</button><button class="btn go" data-a="ready" ${ready ? 'disabled' : ''}>${tr('לסובב')}</button>` : ''); }
       else line = S.phase === 'spin' ? tr('אין יותר הימורים') : g === 'roulette' ? `<span class="hand">${tr('יצא {0}', cameUp(g, res as number))}</span>` : `<span class="hand">${tr('יצא {0}', cameUp(g, SLICES[res as number]!))}</span>`;
     }
-    if (S?.phase === 'show' && g === 'blackjack' && ready) line = tr('ממתינים לשאר השחקנים'); else if (S?.phase === 'show' && (t.info.solo || (g === 'blackjack' && S.wins.some((w: any) => w[0] === W.me))) && g !== 'slots') row += `<button class="btn go" data-a="next">${tr('לסיבוב הבא')}</button>`;
-    h = `${big}<div class="line">${S && g !== 'slots' && S.phase !== 'deal' && S.phase !== 'fly' && !(g === 'poker' && ((S.phase === 'wait' && t.info.solo) || (S.phase !== 'wait' && S.turn < 0) || S.turn === 6)) ? time(t) : ''}${line}</div>${bar.join('')}${row || low ? `<div class="row fill">${can || g === 'slots' || (g === 'poker' && S?.phase === 'wait') ? low : ''}${row}</div>` : ''}`;
+    if (S?.phase === 'show' && g !== 'slots' && (S.wins ?? S.bets).some((w: any) => w[0] === W.me)) if (ready) line = `<span>${line}</span><span>${tr('ממתינים לשאר השחקנים')}</span>`; else row += `<button class="btn go" data-a="next">${tr('לסיבוב הבא')}</button>`;
+    h = `${big}<div class="line">${S && g !== 'slots' && S.phase !== 'deal' && S.phase !== 'fly' && S.phase !== 'spin' && !(g === 'poker' && ((S.phase === 'wait' && t.info.solo) || (S.phase !== 'wait' && S.turn < 0) || S.turn === 6)) ? time(t) : ''}${line}</div>${bar.join('')}${row || low ? `<div class="row fill">${can || g === 'slots' || (g === 'poker' && S?.phase === 'wait') ? low : ''}${row}</div>` : ''}`;
   }
   // The number field keeps its text and the keyboard while everything around it changes.
   if (h !== html && !(document.activeElement?.id === 'auto' && h.includes('id="auto"')) && !sliding) { html = h; panel.innerHTML = h; panel.querySelector('.chip.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }
