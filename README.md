@@ -30,7 +30,7 @@ With `DATABASE_URL` set, accounts live in Postgres. The tables are made on the f
 | `server/` | Node and `ws`. Accounts (`auth.ts`), storage (`store.ts`), people and tables (`casino.ts`), friends, groups and calls (`social.ts`), one file per game in `tables/` |
 | `src/` | The client: `three/` draws the casino with three.js, `main.ts` is the screens and controls, `social.ts` and `voice.ts` the friends, chat and calls, `i18n.ts` the English text |
 | `android/` | The Android app: a full-screen window on the game's address |
-| `tools/` | `make_people.py` models the characters, `make_icons.py` draws the icon |
+| `tools/` | `make_people.py` models the clothes and the hair, `make_faces.py` makes the human heads and hands (from the CC0 MakeHuman base) into `public/faces.bin`, `make_icons.py` draws the icon |
 | `tests/` | Rules, payouts, privacy of the cards, accounts, tables that open by themselves |
 
 **Nothing hidden is ever sent.** The server deals, spins and pays. Each viewer gets their own picture of a table from `view()`, and a card, a hand's total, the dealer's face-down card, the roulette number before betting closes or the point where the rocket stops are simply not in it. The client draws other people's cards face down because it doesn't know them.
@@ -50,6 +50,8 @@ On an iPhone: open the address in Safari, Share, Add to Home Screen. On Android:
 ## What a character does
 `shared/emotes.ts` lists the emojis and gestures, and how long a cigarette, a cigar and a beer last. The menu opens with a long press on the player's own character or with the round button. Everything there is for show only and changes nothing in a game. Lines, smoking and alcohol can each be hidden in the settings.
 
-New players come in through the lobby (`src/three/lobby.ts`) and walk to the plaza by themselves until a finger takes over. Beards are parts of `public/people.bin`; the builds (thin, muscular, fat) are made in the browser by `shape()` in `src/three/people.ts`.
+New players come in through the lobby (`src/three/lobby.ts`) and walk to the plaza by themselves until a finger takes over. Beards are parts of `public/people.bin`; the builds (thin, muscular, fat) are made in the browser by `shape()` in `src/three/people.ts`. Heads and hands are in `public/faces.bin`, where every point also knows where it goes when the eyes close, in a smile, with the jaw and in old age; skin, eyes and lips are drawn by `src/three/real.ts`. When either file changes, raise its `?v=` in `loadPeople()`.
+
+A look has an age (grown-ups only, from about twenty five to seventy), a height and a colour of eyes. The skin tone changes the skin alone.
 
 In 81x on crash the size of the bet decides how far it can fly (`TIERS` in `shared/crash.ts`).

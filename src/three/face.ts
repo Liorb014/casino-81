@@ -19,26 +19,26 @@ function both(face: number, chin: number): Face {
   const f: Face = { ...a, jaw: (a.jaw ?? 0) + (b.jaw ?? 0), chin: [c[0] + d[0], c[1] + d[1], c[2] + d[2]], soft: Math.max(a.soft ?? 0, b.soft ?? 0), dent: b.dent }; made.set(k, f); return f;
 }
 const HY = 1.668, HZ = 0.002, HS = 1.13, { exp, abs, sign, min, max } = Math, ss = (a: number, b: number, v: number) => { const k = min(1, max(0, (v - a) / (b - a))); return k * k * (3 - 2 * k); }, g = (v: number, m: number, w: number) => exp(-(((v - m) / w) ** 2));
-const EY = 0.003, EX = 0.0315, EZ = 0.069, HAIR = 1, LIP = 4, BROW = 10;
+const EY = 0.003, EX = 0.026, EZ = 0.069, HAIR = 1, BROW = 10;
 /** Where a point of the head goes in this face. `reg` is what it is made of. */
 function move(F: Face, woman: boolean, reg: number, p: [number, number, number], o: [number, number, number]) {
-  let [x, y, z] = p; const s = sign(x) || 1, ball = reg === 2 || reg === 3 || reg === 15, k = woman ? 0.72 : 1;
-  const sx = x, sy = y, sz = z; if (ball) { x = s * EX; y = EY; z = EZ + 0.0191; } // an eyeball moves as a whole and stays round
+  let [x, y, z] = p; const s = sign(x) || 1, ball = y > -0.03 && (reg === 2 || reg === 3 || reg === 15), k = woman ? 0.72 : 1;
+  const sx = x, sy = y, sz = z; if (ball) { x = s * EX; y = EY; z = EZ + 0.0122; } // an eyeball moves as a whole and stays round
   const a = abs(x), yb = reg === HAIR && z > 0.03 && a < 0.06 ? max(y, -0.092) : y; let dx = 0, dy = 0, dz = 0; // what hangs from the chin goes with it
   if (F.wide) dx += x * F.wide; const low = ss(-0.012, -0.062, yb);
   if (F.jaw) dx += x * F.jaw * k * low * (0.45 + 0.55 * ss(0.075, 0.045, z)); if (F.cheek) dx += x * F.cheek * g(yb, -0.028, 0.034);
   if (F.full) { const w = g(a, 0.045, 0.026) * g(yb, -0.044, 0.03) * ss(-0.01, 0.03, z); dx += s * F.full * 0.75 * w; dz += F.full * 0.8 * w; }
-  if (F.bone) { const w = g(a, 0.052, 0.017) * g(yb, -0.017, 0.014) * ss(0, 0.03, z); dx += s * F.bone * w; dz += F.bone * 0.6 * w; }
+  if (F.bone) { const w = g(a, 0.052, 0.017) * g(yb, -0.017, 0.014) * ss(0, 0.03, z); dx += s * F.bone * 0.4 * w; dz += F.bone * 0.3 * w; }
   if (F.chin) { const w = g(a, 0, 0.032) * ss(-0.07, -0.092, yb) * ss(0, 0.045, z), [f, d, b] = F.chin; dz += f * w; dy += d * w; dx += x * b * k * g(yb, -0.096, 0.02) * ss(0.02, 0.05, z) * g(a, 0, 0.03); }
   if (F.dent) { const w = g(a, 0, 0.0052) * g(yb, -0.092, 0.0125) * ss(0.04, 0.06, z), side = g(a, 0.0125, 0.007) * g(yb, -0.093, 0.013) * ss(0.04, 0.06, z); dz += F.dent * (0.42 * side - w); }
   if (F.soft) { const w = g(a, 0, 0.045) * g(yb, -0.112, 0.022) * ss(-0.02, 0.02, z); dy -= F.soft * w; dz += F.soft * 0.35 * w; }
   if (F.long) { dy += F.long * max(0, y + 0.045) * 0.62; dy -= F.long * 0.4 * max(0, min(0.05, -0.072 - yb)); }
   if (F.nose) { const [w, f, d, b] = F.nose, n = g(a, 0, 0.02) * ss(0.072, 0.086, z) * g(y, -0.027, 0.017), br = g(a, 0, 0.012) * g(y, -0.004, 0.012) * ss(0.07, 0.085, z); dx += x * w * n; dz += f * n + b * br + f * 0.35 * br; dy -= d * n * ss(-0.046, -0.034, y); }
-  const e = Math.hypot(a - EX, y - EY, (z - EZ - 0.012) * 0.7), we = ss(0.044, 0.022, e); let grow = 0;
+  const e = Math.hypot(a - EX, y - EY, (z - EZ - 0.008) * 0.7), we = ss(0.036, 0.016, e); let grow = 0;
   if (!ball && F.eye) { dx += s * (a - EX) * F.eye * we; dy += (y - EY) * F.eye * we; dz += (z - EZ) * F.eye * we * 0.8; } if (ball) grow = F.eye ?? 0; if (F.slant && !ball) dy += F.slant * (a - EX) * we;
-  if (F.brow && reg === BROW) { const [u, t, th] = F.brow, m = 0.0245 + 0.0055 * Math.sin(min(1, max(0, (a - 0.012) / 0.038)) * 2.5); dy += u - t * (a - 0.031) * 0.55 + (y - m) * th; if (u < 0) dz -= u * 0.35; dz += abs(t) * 0.004; }
-  if (F.lips && reg === LIP) { dy += (y + 0.0605) * F.lips; dz += max(0, F.lips) * 0.003; }
-  if (F.ears) { const w = ss(0.068, 0.086, a) * g(y, -0.004, 0.028) * ss(-0.04, -0.015, z) * ss(0.02, 0.004, z); dx += s * F.ears * w; dz += F.ears * 0.5 * w; }
+  if (F.brow && reg === BROW) { const [u, t, th] = F.brow, m = 0.0167 + 0.0065 * Math.sin(min(1, max(0, (a - 0.0075) / 0.038)) * 2.15); dy += u * 0.7 - t * (a - 0.027) * 0.5 + (y - m) * th; if (u < 0) dz -= u * 0.35; dz += abs(t) * 0.004; }
+  if (F.lips) { const w = g(y, -0.0605, 0.0125) * g(a, 0, 0.026) * ss(0.045, 0.065, z); dy += (y + 0.0605) * F.lips * w; dz += max(0, F.lips) * 0.003 * w; }
+  if (F.ears) { const w = ss(0.064, 0.078, a) * g(y, -0.004, 0.028) * ss(-0.04, -0.015, z) * ss(0.02, 0.004, z); dx += s * F.ears * w; dz += F.ears * 0.5 * w; }
   if (ball) { o[0] = s * EX + dx + (sx - s * EX) * (1 + grow); o[1] = EY + dy + (sy - EY) * (1 + grow); o[2] = EZ + (dz + grow * 0.0006) + (sz - EZ) * (1 + grow); } else { o[0] = x + dx; o[1] = y + dy; o[2] = z + dz; }
 }
 const A: [number, number, number] = [0, 0, 0], B: [number, number, number] = [0, 0, 0], C: [number, number, number] = [0, 0, 0], D: [number, number, number] = [0, 0, 0], E: [number, number, number] = [0, 0, 0];

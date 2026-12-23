@@ -184,7 +184,7 @@ export class View {
         if (!me.p.lining) { if (!this.third) r.rotation.y = this.yaw; me.try = r.rotation.y; } walkTo(r.position.x, r.position.z, r.rotation.y);
       } else if (walkingIn) this.yaw += (((r.rotation.y - this.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 5);
       this.watch = table; if (this.third) fov = this.behind(me, dt); else {
-      const eye = me.p.eyePoint(new THREE.Vector3()), sit = me.p.pose === 'sit'; this.eyeY += ((sit ? 1.5 : 1.68) - this.eyeY) * Math.min(1, dt * 5); this.bob += dt;
+      const eye = me.p.eyePoint(new THREE.Vector3()), sit = me.p.pose === 'sit'; this.eyeY += ((sit ? 1.5 + (me.p.tall - 1) * 0.8 : 1.68 * me.p.tall) - this.eyeY) * Math.min(1, dt * 5); this.bob += dt;
       const f = sit ? 0.12 : 0.09; this.pos.set(r.position.x + Math.sin(r.rotation.y) * f, this.eyeY + (this.moving || walkingIn ? Math.sin(this.bob * 9) * 0.014 : Math.sin(this.bob * 1.5) * 0.003), r.position.z + Math.cos(r.rotation.y) * f);
       this.q.setFromEuler(e.set(this.pitch, this.yaw + Math.PI, 0));
       const ln = me.p.line; if (ln && ln.t < 6.9) { // the eyes follow the head down to the line

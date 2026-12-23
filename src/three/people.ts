@@ -7,20 +7,21 @@ import { DrinkShow } from './drink.ts';
 import { grow, shade, type Grown } from './beard.ts';
 import { noseOf, reface } from './face.ts';
 import { DANCES, step } from './dance.ts';
+import { grain, refit, SKIN } from './real.ts';
 import { EMOTES, SMOKE_MS, type Emote } from '../../shared/emotes.ts';
-import { COLORS, HAIR_COLORS, SKINS, type Look } from '../../shared/look.ts';
+import { AGES, COLORS, EYES, HAIR_COLORS, HEIGHTS, SKINS, type Look } from '../../shared/look.ts';
 
-interface Lod { v: number; t: number; pos: number; nor: number; reg: number; bi: number; bw: number; idx: number }
+interface Lod { /** on a human head: how open to the light, how much lip, how deep in the mouth and how far with the jaw; where a point goes when the eyes close, in a smile and in old age */ ex?: number; lid?: number; smi?: number; old?: number; oldN?: number; v: number; t: number; pos: number; nor: number; reg: number; bi: number; bw: number; idx: number }
 interface Meta { bones: string[]; parent: number[]; rest: Record<'m' | 'f', [number, number, number][]>; scale: number; parts: Record<string, [Lod, Lod]> }
 let meta: Meta, data: ArrayBuffer, base = 0;
 
-export async function loadPeople(url = '/people.bin?v=7') {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error('people ' + r.status);
-  data = await r.arrayBuffer();
-  const n = new DataView(data).getUint32(0, true);
-  meta = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, n)));
-  base = 4 + n;
+export async function loadPeople(urls = ['/people.bin?v=7', '/faces.bin?v=1']) {
+  const [a, b] = await Promise.all(urls.map(async (u) => { const r = await fetch(u); if (!r.ok) throw new Error('people ' + r.status); return r.arrayBuffer(); })) as [ArrayBuffer, ArrayBuffer];
+  const head = (d: ArrayBuffer) => { const n = new DataView(d).getUint32(0, true); return [4 + n, JSON.parse(new TextDecoder().decode(new Uint8Array(d, 4, n))) as Meta] as const; }, [a0, m] = head(a), [b0, f] = head(b);
+  // The heads and hands follow the clothes and the hair in one block, and take the place of the drawn ones.
+  const at = Math.ceil((a.byteLength - a0) / 4) * 4, all = new Uint8Array(at + b.byteLength - b0); all.set(new Uint8Array(a, a0)); all.set(new Uint8Array(b, b0), at);
+  for (const [k, ls] of Object.entries(f.parts)) { for (const l of ls) for (const x of ['pos', 'nor', 'reg', 'bi', 'bw', 'idx', 'ex', 'lid', 'smi', 'old', 'oldN'] as const) if (l[x] !== undefined) l[x] += at; m.parts[k] = ls; }
+  meta = m; data = all.buffer; base = 0;
 }
 
 /** Thin, muscular or fat. The body is stretched as a whole around its middle line and around each bone, so clothes keep their layers. */
@@ -44,51 +45,77 @@ function shape(look: Look, pos: Float32Array, bi: Uint8Array, bw: Uint8Array, re
 const cache = new Map<string, THREE.BufferGeometry>();
 const grown = new Map<string, Grown>(), Y0 = 1.668, Z0 = 0.002, HEAD = 1.13;
 /** The hair on a man's face, grown out of the skin of his head. */
-function facial(beard: number, stache: number, lod: 0 | 1): Grown {
-  const key = beard + '.' + stache + '.' + lod, old = grown.get(key); if (old) return old; const l = meta.parts['m_head']![0], p = new Int16Array(data, base + l.pos, l.v * 3), reg = new Uint8Array(data, base + l.reg, l.v), q = new Float32Array(l.v * 3);
-  for (let i = 0; i < l.v; i++) { q[i * 3] = (p[i * 3]! * meta.scale) / HEAD; q[i * 3 + 1] = (p[i * 3 + 1]! * meta.scale - Y0) / HEAD; q[i * 3 + 2] = (p[i * 3 + 2]! * meta.scale - Z0) / HEAD; }
-  const g = grow({ pos: q, nor: new Int8Array(data, base + l.nor, l.v * 3), idx: new Uint16Array(data, base + l.idx, l.t * 3), v: l.v, t: l.t, ok: (i) => (reg[i]! & 127) === 0 }, beard, stache, lod === 1); grown.set(key, g); return g;
+function facial(beard: number, stache: number, lod: 0 | 1, age: number): Grown {
+  const key = beard + '.' + stache + '.' + lod + '.' + age, old = grown.get(key); if (old) return old; const g = grow(skinOf('m_face', 0, age), beard, stache, lod === 1); grown.set(key, g); if (grown.size > 40) grown.delete(grown.keys().next().value!); return g;
 }
+/** How old, from 0 (twenty five) to 1 (seventy). Everyone here is grown up. */
+const AGE = [0.06, 0.3, 0.62, 1], LIDS = 0.016, OLDS = 0.032;
+/** The points of a head in the head's space, at an age, and which of them are bare skin. */
+function skinOf(part: string, lod: 0 | 1, age: number) {
+  const l = meta.parts[part]![lod], p = new Int16Array(data, base + l.pos, l.v * 3), reg = new Uint8Array(data, base + l.reg, l.v), pos = new Float32Array(l.v * 3), nor = new Int8Array(l.v * 3), n0 = new Int8Array(data, base + l.nor, l.v * 3), ex = l.ex === undefined ? null : new Uint8Array(data, base + l.ex, l.v * 4), o = l.old === undefined ? null : new Int8Array(data, base + l.old, l.v * 3), n1 = o ? new Int8Array(data, base + l.oldN!, l.v * 3) : n0, k = o ? AGE[age]! : 0, C = [0, Y0, Z0];
+  for (let i = 0; i < l.v * 3; i++) { pos[i] = (p[i]! * meta.scale + (o ? ((o[i]! * OLDS) / 127) * k : 0) - C[i % 3]!) / HEAD; nor[i] = n0[i]! + (n1[i]! - n0[i]!) * k; }
+  return { pos, nor, idx: new Uint16Array(data, base + l.idx, l.t * 3), v: l.v, t: l.t, ok: (i: number) => (reg[i]! & 127) === 0 && !(ex && ex[i * 4 + 2]! > 40) };
+}
+const fitters = new Map<string, (p: Float32Array) => void>();
+/** The hair was made over the drawn head; this moves it onto the human one. */
+function fitter(s: string, age: number) { const k = s + age, old = fitters.get(k); if (old) return old; const f = refit(skinOf(s + '_head', 0, 0), skinOf(s + '_face', 0, age)); fitters.set(k, f); return f; }
 const combed = new Map<string, Locks>();
 /** The hair of a head, combed over the under-layer of its style. */
-function locks(style: number, woman: boolean, lod: 0 | 1 | 2, hat: boolean): Locks {
-  const key = `${style}.${woman}.${lod}.${hat}`, old = combed.get(key); if (old) return old; const s = woman ? 'f' : 'm';
+function locks(style: number, woman: boolean, lod: 0 | 1 | 2, hat: boolean, age: number): Locks {
+  const key = `${style}.${woman}.${lod}.${hat}.${age}`, old = combed.get(key); if (old) return old; const s = woman ? 'f' : 'm';
   const shell = (l: Lod) => { const p = new Int16Array(data, base + l.pos, l.v * 3), q = new Float32Array(l.v * 3); for (let i = 0; i < l.v; i++) { q[i * 3] = (p[i * 3]! * meta.scale) / HEAD; q[i * 3 + 1] = (p[i * 3 + 1]! * meta.scale - Y0) / HEAD; q[i * 3 + 2] = (p[i * 3 + 2]! * meta.scale - Z0) / HEAD; } return { pos: q, nor: new Int8Array(data, base + l.nor, l.v * 3), idx: new Uint16Array(data, base + l.idx, l.t * 3), v: l.v, t: l.t }; };
-  const low = lod === 1 ? 1 : 0, h = meta.parts[`${s}_head`]![low], reg = new Uint8Array(data, base + h.reg, h.v), g = comb(shell(meta.parts[`${s}_hair${style}`]![low]), { ...shell(h), ok: (i) => (reg[i]! & 127) === 0 }, style, woman, lod, hat); combed.set(key, g); return g;
+  const low = lod === 1 ? 1 : 0, h = skinOf(s + (lod === 2 ? '_face2' : '_face'), low, age), under = shell(meta.parts[`${s}_hair${style}`]![low]); fitter(s, age)(under.pos); const g = comb(under, { ...h, ok: (i) => h.ok(i) && Math.abs(h.pos[i * 3]!) < 0.0665 }, style, woman, lod, hat); combed.set(key, g); if (combed.size > 60) combed.delete(combed.keys().next().value!); return g;
 }
 function geometry(look: Look, lod: 0 | 1, half = false): THREE.BufferGeometry {
   const s = look.body ? 'f' : 'm';
   // A hat sits on short hair, whatever the style, so that nothing sticks out of it.
   const hair = look.extra !== 3 ? look.hair : [0, 1, 1, 1, 4, 0, 6, 7, 1, 1, 1, 11, 12, 1, 14, 15, 1][look.hair] ?? 1;
-  const names = [`${s}_head`, `${s}_hands`, `${s}_out${look.outfit}`, ...(hair ? [`${s}_hair${hair}`] : []), ...(look.extra ? [`x${look.extra}`] : [])];
+  const age = look.age, names = [s + (half ? '_face2' : '_face'), `${s}_hands`, `${s}_out${look.outfit}`, ...(hair ? [`${s}_hair${hair}`] : []), ...(look.extra ? [`x${look.extra}`] : [])];
   const beard = look.body ? 0 : look.beard, stache = look.body ? 0 : look.stache, hairy = beard + stache > 0; if (beard === 8) names.push('m_braid');
-  const key = names.join() + beard + '.' + stache + lod + half + look.build + look.face + '.' + look.chin;
+  const key = names.join() + beard + '.' + stache + lod + half + look.build + look.face + '.' + look.chin + '.' + age;
   const old = cache.get(key);
   if (old) return old;
-  const L = names.map((n) => meta.parts[n]![lod]), curly = [3, 8].includes(hair) ? 128 : 255, K = hair ? locks(hair, !!look.body, half ? 2 : lod, look.extra === 3) : null, HI = hair ? 3 : -1, from = [0, 0]; // the head comes first, the hair fourth
-  const G = hairy ? facial(beard, stache, lod) : null, nv = L.reduce((a, l) => a + l.v, 0) + (G?.v ?? 0) + (K?.v ?? 0), nt = L.reduce((a, l) => a + l.t, 0) + (G?.t ?? 0) + (K?.t ?? 0), tone = new Uint8Array(nv * 4), card = new Uint8Array(nv * 4), dir = new Int8Array(nv * 4);
+  const L = names.map((n) => meta.parts[n]![lod]), curly = [3, 8].includes(hair) ? 128 : 255, K = hair ? locks(hair, !!look.body, half ? 2 : lod, look.extra === 3, age) : null, HI = hair ? 3 : -1, from = [0, 0]; // the head comes first, the hair fourth
+  const G = hairy ? facial(beard, stache, lod, age) : null, nv = L.reduce((a, l) => a + l.v, 0) + (G?.v ?? 0) + (K?.v ?? 0), nt = L.reduce((a, l) => a + l.t, 0) + (G?.t ?? 0) + (K?.t ?? 0), tone = new Uint8Array(nv * 4), card = new Uint8Array(nv * 4), dir = new Int8Array(nv * 4), ex = new Uint8Array(nv * 4), lid = new Int8Array(nv * 4), smi = new Int8Array(nv * 4); for (let i = 0; i < nv; i++) ex[i * 4] = 255;
   const pos = new Float32Array(nv * 3), nor = new Int8Array(nv * 4), reg = new Float32Array(nv), bi = new Uint8Array(nv * 4), bw = new Uint8Array(nv * 4), idx = nv > 65535 ? new Uint32Array(nt * 3) : new Uint16Array(nt * 3);
   let v = 0, t = 0;
   for (const [li, l] of L.entries()) {
     if (li === HI) from[0] = v; // the under-layer lies a little lower than the hair on it
     const p = new Int16Array(data, base + l.pos, l.v * 3), n = new Int8Array(data, base + l.nor, l.v * 3), r = new Uint8Array(data, base + l.reg, l.v), ix = new Uint16Array(data, base + l.idx, l.t * 3);
     for (let i = 0; i < l.v * 3; i++) pos[v * 3 + i] = p[i]! * meta.scale - (li === HI ? (n[i]! / 127) * ([0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0002, 0.0004, 0.0012, 0.0012, 0.0012][hair] || 0.0022) : 0);
-    for (let i = 0; i < l.v; i++) { nor[(v + i) * 4] = n[i * 3]!; nor[(v + i) * 4 + 1] = n[i * 3 + 1]!; nor[(v + i) * 4 + 2] = n[i * 3 + 2]!; reg[v + i] = r[i]!; if (r[i] === 129) tone[(v + i) * 4 + 3] = curly; if (li === HI && shaved(hair, (p[i * 3]! * meta.scale) / HEAD, (p[i * 3 + 1]! * meta.scale - Y0) / HEAD, (p[i * 3 + 2]! * meta.scale - Z0) / HEAD)) { reg[v + i] = 128; tone[(v + i) * 4 + 3] = 0; } }
+    for (let i = 0; i < l.v; i++) { nor[(v + i) * 4] = n[i * 3]!; nor[(v + i) * 4 + 1] = n[i * 3 + 1]!; nor[(v + i) * 4 + 2] = n[i * 3 + 2]!; reg[v + i] = r[i]!; if (r[i] === 129 && li) tone[(v + i) * 4 + 3] = curly; if (li === HI && shaved(hair, (p[i * 3]! * meta.scale) / HEAD, (p[i * 3 + 1]! * meta.scale - Y0) / HEAD, (p[i * 3 + 2]! * meta.scale - Z0) / HEAD)) { reg[v + i] = 128; tone[(v + i) * 4 + 3] = 0; } }
+    if (l.ex !== undefined) ex.set(new Uint8Array(data, base + l.ex, l.v * 4), v * 4);
+    if (l.old !== undefined) { // the years, the eyelids and the smile
+      const o = new Int8Array(data, base + l.old, l.v * 3), m = new Int8Array(data, base + l.oldN!, l.v * 3), e = new Int8Array(data, base + l.lid!, l.v * 3), f = new Int8Array(data, base + l.smi!, l.v * 3), k = AGE[age]!;
+      for (let i = 0; i < l.v; i++) for (let j = 0; j < 3; j++) { const a = i * 3 + j, b = (v + i) * 4 + j; pos[(v + i) * 3 + j]! += ((o[a]! * OLDS) / 127) * k; nor[b]! += (m[a]! - nor[b]!) * k; lid[b] = e[a]!; smi[b] = f[a]!; }
+    }
+    if (look.extra && names[li]![0] === 'x') for (let i = v; i < v + l.v; i++) { // the hat and the glasses were made for a wider head
+      if (look.extra === 3) { pos[i * 3]! *= 0.865; pos[i * 3 + 2] = (pos[i * 3 + 2]! - Z0) * 0.875 + Z0 - 0.004; pos[i * 3 + 1]! -= 0.034; } else pos[i * 3]! *= 0.88;
+    }
+    if (li === HI) { const q = new Float32Array(l.v * 3); for (let i = 0; i < l.v; i++) { q[i * 3] = pos[(v + i) * 3]! / HEAD; q[i * 3 + 1] = (pos[(v + i) * 3 + 1]! - Y0) / HEAD; q[i * 3 + 2] = (pos[(v + i) * 3 + 2]! - Z0) / HEAD; } fitter(s, age)(q); for (let i = 0; i < l.v; i++) { const Y = q[i * 3 + 1]!, Z = q[i * 3 + 2]!; if (Z > 0.035 && Y < 0.095 && hair !== 7) { const d = (hair === 3 || hair === 8 ? 0.005 : 0.0012) * Math.min(1, (Z - 0.035) / 0.02); for (let j = 0; j < 3; j++) q[i * 3 + j]! -= (n[i * 3 + j]! / 127) * d; } // the edge over the forehead is drawn by the hairs alone
+      pos[(v + i) * 3] = q[i * 3]! * HEAD; pos[(v + i) * 3 + 1] = q[i * 3 + 1]! * HEAD + Y0; pos[(v + i) * 3 + 2] = q[i * 3 + 2]! * HEAD + Z0; } }
     bi.set(new Uint8Array(data, base + l.bi, l.v * 4), v * 4);
     bw.set(new Uint8Array(data, base + l.bw, l.v * 4), v * 4);
     for (let i = 0; i < l.t * 3; i++) idx[t + i] = ix[i]! + v;
     v += l.v; t += l.t * 3;
   }
+  const solid = t;
   if (G) {
+    const jaw = jawOf(pos, ex, L[0]!.v);
     for (let i = 0; i < v; i++) if (reg[i] === 128) tone[i * 4 + 1] = Math.round(255 * shade(beard, stache, pos[i * 3]! / HEAD, (pos[i * 3 + 1]! - Y0) / HEAD, (pos[i * 3 + 2]! - Z0) / HEAD)); // the roots darken the skin
-    for (let i = 0; i < G.v; i++) { const o = v + i; pos[o * 3] = G.pos[i * 3]! * HEAD; pos[o * 3 + 1] = G.pos[i * 3 + 1]! * HEAD + Y0; pos[o * 3 + 2] = G.pos[i * 3 + 2]! * HEAD + Z0; for (let j = 0; j < 3; j++) { nor[o * 4 + j] = G.nor[i * 3 + j]!; tone[o * 4 + j] = G.tone[i * 3 + j]!; } reg[o] = 129; const w = Math.round(255 * Math.min(1, Math.max(0, (G.low[i]! * HEAD + Y0 - 1.5) / 0.07))); bi[o * 4] = 4; bi[o * 4 + 1] = 3; bw[o * 4] = w; bw[o * 4 + 1] = 255 - w; }
+    for (let i = 0; i < G.v; i++) { const o = v + i; pos[o * 3] = G.pos[i * 3]! * HEAD; pos[o * 3 + 1] = G.pos[i * 3 + 1]! * HEAD + Y0; pos[o * 3 + 2] = G.pos[i * 3 + 2]! * HEAD + Z0; for (let j = 0; j < 3; j++) { nor[o * 4 + j] = G.nor[i * 3 + j]!; tone[o * 4 + j] = G.tone[i * 3 + j]!; } reg[o] = 129; ex[o * 4 + 3] = G.tone[i * 3 + 2]! > 127 ? 0 : jaw(pos[o * 3]!, pos[o * 3 + 1]!); const w = Math.round(255 * Math.min(1, Math.max(0, (G.low[i]! * HEAD + Y0 - 1.5) / 0.07))); bi[o * 4] = 4; bi[o * 4 + 1] = 3; bw[o * 4] = w; bw[o * 4 + 1] = 255 - w; }
     for (let i = 0; i < G.idx.length; i++) idx[t + i] = G.idx[i]! + v; v += G.v; t += G.idx.length;
   }
   if (K) {
-    for (let i = 0; i < v; i++) if (reg[i] === 128) tone[i * 4 + 1] = Math.max(tone[i * 4 + 1]!, Math.round((shaved(hair, 0, 0, 0) ? 150 : 200) * scalp(hair, !!look.body, pos[i * 3]! / HEAD, (pos[i * 3 + 1]! - Y0) / HEAD, (pos[i * 3 + 2]! - Z0) / HEAD)));
+    for (let i = 0; i < v; i++) if (reg[i] === 128) tone[i * 4 + 1] = Math.max(tone[i * 4 + 1]!, Math.round((shaved(hair, 0, 0, 0) ? 150 : 200) * (pos[i * 3 + 2]! > 0.055 ? ss(1.745, 1.765, pos[i * 3 + 1]!) : 1) * scalp(hair, !!look.body, pos[i * 3]! / HEAD, (pos[i * 3 + 1]! - Y0) / HEAD, (pos[i * 3 + 2]! - Z0) / HEAD)));
     pos.set(K.pos, v * 3); for (let i = 0; i < K.v; i++) { const o = v + i, from0 = (i >= K.skin ? from[1]! : from[0]!) + K.src[i]!; pos[o * 3] = K.pos[i * 3]! * HEAD; pos[o * 3 + 1] = K.pos[i * 3 + 1]! * HEAD + Y0; pos[o * 3 + 2] = K.pos[i * 3 + 2]! * HEAD + Z0; for (let j = 0; j < 3; j++) nor[o * 4 + j] = K.nor[i * 3 + j]!; for (let j = 0; j < 4; j++) { bi[o * 4 + j] = bi[from0 * 4 + j]!; bw[o * 4 + j] = bw[from0 * 4 + j]!; } reg[o] = 129; }
     tone.set(K.tone, v * 4); card.set(K.card, v * 4); dir.set(K.dir, v * 4); for (let i = 0; i < K.idx.length; i++) idx[t + i] = K.idx[i]! + v; v += K.v; t += K.idx.length;
   }
+  if (look.outfit === 3) { // bare arms narrow down to the wrists
+    const w0 = meta.rest[s][B_HAND_L]!, f = L[0]!.v + L[1]!.v, D = [REST_L.x, REST_L.y], sm = (a: number, b: number, q: number) => { const k = Math.min(1, Math.max(0, (q - a) / (b - a))); return k * k * (3 - 2 * k); };
+    for (let i = f; i < f + L[2]!.v; i++) { if (reg[i] !== 0) continue; const sd = pos[i * 3]! > 0 ? 1 : -1, x = pos[i * 3]! * sd - w0[0], y = pos[i * 3 + 1]! - w0[1], z = pos[i * 3 + 2]! - w0[2], al = x * D[0]! + y * D[1]!; if (al < -0.13 || Math.abs(pos[i * 3]!) < 0.25) continue; const q = (1 - (look.body ? 0.17 : 0.27) * sm(-0.13, -0.02, al)) * (1 - 0.6 * sm(-0.022, 0.012, al)); pos[i * 3] = (w0[0] + al * D[0]! + (x - al * D[0]!) * q) * sd; pos[i * 3 + 1] = w0[1] + al * D[1]! + (y - al * D[1]!) * q; pos[i * 3 + 2] = w0[2] + z * q; }
+  }
+  if (look.outfit === 3) for (let i = 0; i < L[0]!.v; i++) { const y = pos[i * 3 + 1]!; if (y < 1.53) { const k = (1.53 - y) / 0.08; pos[i * 3]! *= 1 + k * k * 0.75; } } // without a collar the neck runs out into the shoulders
   reface(look.face, look.chin, !!look.body, pos, nor, reg, (i) => { let w = 0; for (let j = 0; j < 4; j++) if (bi[i * 4 + j] === 4) w += bw[i * 4 + j]! / 255; return w; });
   if (look.build) shape(look, pos, bi, bw, reg);
   const g = new THREE.BufferGeometry();
@@ -96,15 +123,21 @@ function geometry(look: Look, lod: 0 | 1, half = false): THREE.BufferGeometry {
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 4, true));
   g.setAttribute('reg', new THREE.BufferAttribute(reg, 1));
   g.setAttribute('aHair', new THREE.BufferAttribute(tone, 4, true));
-  g.setAttribute('aCard', new THREE.BufferAttribute(card, 4, true)); g.setAttribute('aDir', new THREE.BufferAttribute(dir, 4, true));
+  g.setAttribute('aSk', new THREE.BufferAttribute(ex, 4, true)); g.setAttribute('aLid', new THREE.BufferAttribute(lid, 4, true)); g.setAttribute('aSmi', new THREE.BufferAttribute(smi, 4, true)); g.setAttribute('aCard', new THREE.BufferAttribute(card, 4, true)); g.setAttribute('aDir', new THREE.BufferAttribute(dir, 4, true));
   g.setAttribute('skinIndex', new THREE.BufferAttribute(bi, 4));
   g.setAttribute('skinWeight', new THREE.BufferAttribute(bw, 4, true));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
-  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 1.6);
+  g.userData['solid'] = solid; g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 1.6);
   if (lod || half) { cache.set(key, g); if (cache.size > 140) cache.delete(cache.keys().next().value!); } // the full one belongs to the player alone and goes when the look changes
   return g;
 }
 
+/** How far the skin at a place of the lower face goes with the jaw, for the hair that grows there. */
+function jawOf(pos: Float32Array, ex: Uint8Array, n: number) {
+  const W = 40, H = 40, S = 0.004, g = new Float32Array(W * H), c = new Uint16Array(W * H), at = (x: number, y: number) => Math.min(H - 1, Math.max(0, Math.floor((1.612 - y) / S))) * W + Math.min(W - 1, Math.max(0, Math.floor(x / S + W / 2)));
+  for (let i = 0; i < n; i++) if (pos[i * 3 + 2]! > 0.02 && ex[i * 4 + 2]! < 40 && pos[i * 3 + 1]! < 1.612) { const k = at(pos[i * 3]!, pos[i * 3 + 1]!); g[k]! += ex[i * 4 + 3]!; c[k]!++; }
+  return (x: number, y: number) => { if (y > 1.612) return 0; for (let q = Math.max(y, 1.553), d = 0; d < 14; d++) { const k = at(x * (1 - d * 0.05), q); if (c[k]) return g[k]! / c[k]!; } return 255; };
+}
 //               skin hair white iris lip main shirt tie trous shoe brow metal lens hat lapel pupil
 const ROUGH = [0.56, 0.5, 0.12, 0.15, 0.4, 0.72, 0.8, 0.45, 0.8, 0.3, 0.7, 0.25, 0.08, 0.85, 0.62, 0.08, 0.5];
 const col = (h: string) => new THREE.Color(h);
@@ -116,7 +149,7 @@ function palette(look: Look, kind: Uniform): THREE.Color[] {
   const accents = ['#8f1d2c', '#1e3f78', '#c58b1b', '#5a2a78', '#0f4c3a', '#23252e'];
   const suit = look.outfit === 0;
   return [
-    skin, hair, col('#f3efe9'), col(look.skin > 3 ? '#3a2114' : ['#4a6d8c', '#5a3d22', '#4d6b3c'][(look.hairColor + look.color) % 3]!), lip,
+    skin, hair, col('#f3efe9'), col(EYES[look.eyes]!), lip,
     main, kind !== 'player' ? col('#f5f3ee') : look.outfit === 2 ? main : col(look.color % 3 === 1 ? '#dfe8f3' : '#f5f3ee'),
     col(kind === 'dealer' ? '#a5182a' : kind === 'guard' ? '#08080a' : accents[look.color % accents.length]!),
     suit ? main : light ? col('#2b3140') : col(look.color % 2 ? '#23262f' : '#3a3f4b'), col(look.color % 3 ? '#17120f' : '#3b2114'),
@@ -134,7 +167,7 @@ const ss1 = (k: number) => { k = Math.min(1, Math.max(0, k)); return k * k * (3 
 const dusts = new Map<number, THREE.Vector3[]>();
 /** Points on the skin between the nose and the lip, in the head's space. */
 function dustOn(look: Look) {
-  const kd = look.body + look.face * 2 + look.chin * 100, old = dusts.get(kd); if (old) return old; const l = meta.parts[look.body ? 'f_head' : 'm_head']![0], p = Float32Array.from(new Int16Array(data, base + l.pos, l.v * 3), (q) => q * meta.scale), ix = new Uint16Array(data, base + l.idx, l.t * 3), h = meta.rest[look.body ? 'f' : 'm'][B_HEAD]!, k = 1, out: THREE.Vector3[] = [], tri: THREE.Triangle[] = []; reface(look.face, look.chin, !!look.body, p, null, new Uint8Array(data, base + l.reg, l.v), () => 1);
+  const kd = look.age * 10000 + look.body + look.face * 2 + look.chin * 100, old = dusts.get(kd); if (old) return old; const l = meta.parts[look.body ? 'f_face' : 'm_face']![0], sk = skinOf(look.body ? 'f_face' : 'm_face', 0, look.age), p = sk.pos.map((q, i) => q * HEAD + (i % 3 === 1 ? Y0 : i % 3 ? Z0 : 0)), ix = new Uint16Array(data, base + l.idx, l.t * 3), h = meta.rest[look.body ? 'f' : 'm'][B_HEAD]!, k = 1, out: THREE.Vector3[] = [], tri: THREE.Triangle[] = []; reface(look.face, look.chin, !!look.body, p, null, new Uint8Array(data, base + l.reg, l.v), () => 1);
   const at = (i: number) => new THREE.Vector3(p[i * 3]! * k, p[i * 3 + 1]! * k, p[i * 3 + 2]! * k); for (let i = 0; i < l.t; i++) { const t = new THREE.Triangle(at(ix[i * 3]!), at(ix[i * 3 + 1]!), at(ix[i * 3 + 2]!)), z = Math.max(t.a.z, t.b.z, t.c.z), y0 = Math.min(t.a.y, t.b.y, t.c.y), y1 = Math.max(t.a.y, t.b.y, t.c.y); if (z > 0.05 && y1 > 1.60 && y0 < 1.64 && Math.min(Math.abs(t.a.x), Math.abs(t.b.x)) < 0.03) tri.push(t); }
   let s = 5; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647), ray = new THREE.Ray(), hit = new THREE.Vector3(), best = new THREE.Vector3();
   for (let i = 0; i < 70; i++) { const side = i % 5 < 3 ? 1 : -1, x = side * 0.0085 + (r() + r() - 1) * 0.0085, y = 1.6265 - r() * r() * 0.017; ray.origin.set(x, y, 1); ray.direction.set(0, 0, -1); let z = -9; for (const t of tri) if (ray.intersectTriangle(t.a, t.b, t.c, false, hit) && hit.z > z) { z = hit.z; best.copy(hit); } if (z > 0) out.push(best.clone().sub(new THREE.Vector3(h[0], h[1], h[2]))); }
@@ -178,13 +211,13 @@ export class Person {
   private bones: THREE.Bone[] = [];
   private hi!: THREE.SkinnedMesh; private lo!: THREE.SkinnedMesh;
   private mat: THREE.MeshStandardMaterial;
-  private u = { near: { value: true }, fit: { value: 0 }, woman: { value: false }, pal: { value: [] as THREE.Color[] }, noHead: { value: 0 }, jaw: { value: 0 }, puck: { value: 0 }, grip: { value: 0 }, fist: { value: new THREE.Vector4() }, handL: { value: new THREE.Vector3() }, red: { value: 0 } };
+  private u = { near: { value: true }, fit: { value: 0 }, lid: { value: 0 }, smile: { value: 0 }, gaze: { value: new THREE.Vector2() }, old: { value: 0 }, woman: { value: false }, pal: { value: [] as THREE.Color[] }, noHead: { value: 0 }, jaw: { value: 0 }, puck: { value: 0 }, grip: { value: 0 }, fist: { value: new THREE.Vector4() }, handL: { value: new THREE.Vector3() }, red: { value: 0 } };
   private t = Math.random() * 10;
   private phase = 0;
   private blend = 0; // 0 standing, 1 sitting
   private yaw = 0; private pitch = 0;
   private blink = 2 + Math.random() * 4;
-  private shut = false;
+  private look1 = 1; private at = new THREE.Vector2(); // where the eyes go next
   private reachT = 0; private reachD = 0; private reachP = new THREE.Vector3();
   private cheerT = 0;
   drink: DrinkShow | null = null; smoke: SmokeShow | null = null; /** Where the ashtray stands when this character sits. */ tray: Tray | null = null; near = true;
@@ -194,15 +227,16 @@ export class Person {
     this.look = look;
     this.mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6, metalness: 0 });
     this.mat.onBeforeCompile = (s) => {
-      s.uniforms['uPal'] = this.u.pal; s.uniforms['uNoHead'] = this.u.noHead; s.uniforms['uRed'] = this.u.red; s.uniforms['uJaw'] = this.u.jaw; s.uniforms['uPuck'] = this.u.puck; s.uniforms['uGrip'] = this.u.grip; s.uniforms['uFist'] = this.u.fist; s.uniforms['uHandL'] = this.u.handL; s.uniforms['uFit'] = this.u.fit; s.uniforms['uNear'] = this.u.near; s.uniforms['uWoman'] = this.u.woman;
+      s.uniforms['uPal'] = this.u.pal; s.uniforms['uNoHead'] = this.u.noHead; s.uniforms['uRed'] = this.u.red; s.uniforms['uJaw'] = this.u.jaw; s.uniforms['uPuck'] = this.u.puck; s.uniforms['uGrip'] = this.u.grip; s.uniforms['uFist'] = this.u.fist; s.uniforms['uHandL'] = this.u.handL; s.uniforms['uFit'] = this.u.fit; s.uniforms['uNear'] = this.u.near; s.uniforms['uWoman'] = this.u.woman; s.uniforms['uLid'] = this.u.lid; s.uniforms['uNoise'] = { value: grain() }; s.uniforms['uSmile'] = this.u.smile; s.uniforms['uGaze'] = this.u.gaze; s.uniforms['uOld'] = this.u.old;
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\nconst vec3 HC = vec3(0., 1.668, .002); const float HS = 1.13; const vec3 FING = vec3(${REST_L.x}, ${REST_L.y}, 0.), PALM = vec3(${PALM_L.x}, ${PALM_L.y}, 0.);\nattribute float reg; attribute vec4 aHair, aCard, aDir; varying float vReg; varying vec4 vCard; varying vec3 vDir; uniform vec3 uPal[17]; uniform float uNoHead, uJaw, uPuck, uGrip; uniform vec3 uHandL; uniform vec4 uFist; varying vec3 vPal; varying vec4 vLoc; varying vec3 vMou; varying float vRo; varying float vSkin; varying vec4 vEye;\nconst float RO[17] = float[17](${ROUGH.map((r) => r.toFixed(2)).join()});
+        .replace('#include <common>', `#include <common>\nconst vec3 HC = vec3(0., 1.668, .002); const float HS = 1.13; const vec3 FING = vec3(${REST_L.x}, ${REST_L.y}, 0.), PALM = vec3(${PALM_L.x}, ${PALM_L.y}, 0.);\nattribute float reg; attribute vec4 aHair, aCard, aDir, aSk, aLid, aSmi; varying vec4 vSk; uniform float uLid, uSmile; varying float vReg; varying vec4 vCard; varying vec3 vDir; uniform vec3 uPal[17]; uniform float uNoHead, uJaw, uPuck, uGrip; uniform vec3 uHandL; uniform vec4 uFist; varying vec3 vPal; varying vec4 vLoc; varying float vRo; varying float vSkin; varying vec4 vEye;\nconst float RO[17] = float[17](${ROUGH.map((r) => r.toFixed(2)).join()});
 // Closes the hand: the fingers roll in from the knuckles, the thumb comes over them. uFist: the left hand's three fingers and its index, then the right one's.
 void fist(vec3 at, inout vec3 v, inout vec3 n) {
- float side = at.x > 0. ? 1. : -1.; vec2 F = side > 0. ? uFist.xy : uFist.zw; if (F.x + F.y < .004 || reg > 127.5) return; vec3 p = vec3(at.x * side, at.yz) - uHandL; float al = dot(p, FING), pa = dot(p, PALM); if (al < .03 || al > .21 || abs(pa) > .06 || abs(p.z) > .09) return;
- bool thumb = p.z > .045 - max(0., al - .06) * .1 && al < .125; vec3 q = p, m = vec3(n.x * side, n.yz);
- if (thumb) { vec2 d = vec2(al - .042, p.z - .034); float g = smoothstep(.0, .035, length(d) * step(0., d.x + d.y)), a = 1.15 * F.x * g, s = sin(a), o = cos(a); q = FING * (.042 + d.x * o + d.y * s) + PALM * (pa + .023 * F.x * g); q.z = .034 - d.x * s + d.y * o; float nf = dot(m, FING); m = FING * (nf * o + m.z * s) + PALM * dot(m, PALM) + vec3(0., 0., m.z * o - nf * s); }
- else if (al > .078) { float c = p.z > .0187 ? F.y : F.x, u = al - .078, a = min(u / .026, 4.1) * c, R = .026 / max(c, .001), s = sin(a), o = cos(a); float x = .078 + (c > .002 ? R * s : u) - pa * s, y = (c > .002 ? R * (1. - o) : 0.) + pa * o; q = FING * x + PALM * y; q.z = p.z * (1. - .06 * c); float nf = dot(m, FING), np = dot(m, PALM); m = FING * (nf * o - np * s) + PALM * (nf * s + np * o) + vec3(0., 0., m.z); }
+ float side = at.x > 0. ? 1. : -1.; vec2 F = side > 0. ? uFist.xy : uFist.zw; if (F.x + F.y < .004 || reg > 127.5) return; vec3 p = vec3(at.x * side, at.yz) - uHandL; float al = dot(p, FING), pa = dot(p, PALM); if (al < .02 || al > .21 || abs(pa) > .06 || abs(p.z) > .09) return;
+ vec3 q = p, m = vec3(n.x * side, n.yz); float fi = aLid.x * 10., th = aLid.y;
+ if (th > .002) { vec2 d = vec2(al - .034, p.z - .022) * (1. - .22 * F.x * th); float a = 1.2 * F.x * th, s = sin(a), o = cos(a); q = FING * (.034 + d.x * o + d.y * s) + PALM * (pa * (1. - .5 * F.x * th) + .022 * F.x * th); q.z = .022 - d.x * s + d.y * o; float nf = dot(m, FING); m = FING * (nf * o + m.z * s) + PALM * dot(m, PALM) + vec3(0., 0., m.z * o - nf * s); }
+ else if (fi > 1.6) { float kn = fi > 4.5 ? .072 : fi > 3.5 ? .080 : .085; if (al > kn) { float c = fi < 2.5 ? F.y : F.x, u = al - kn, k = fi > 4.5 ? .70 : fi > 3.5 ? .95 : fi > 2.5 ? 1.1 : 1., l1 = .0245 * k, l2 = .0205 * k, t1 = 1.42 * c, t2 = t1 + 1.75 * c, t3 = t2 + .85 * c, pb = pa - (.3 * u + 5.5 * u * u) * min(1., c * 1.6), a = t1 * smoothstep(-.001, .009, u) + (t2 - t1) * smoothstep(l1 - .006, l1 + .006, u) + (t3 - t2) * smoothstep(l1 + l2 - .005, l1 + l2 + .005, u);
+  float s = sin(a), o = cos(a), u1 = min(u, l1), u2 = clamp(u - l1, 0., l2), u3 = max(0., u - l1 - l2), x = kn + u1 * cos(t1) + u2 * cos(t2) + u3 * cos(t3) - pb * s, y = u1 * sin(t1) + u2 * sin(t2) + u3 * sin(t3) + pb * o; q = FING * x + PALM * y; q.z = p.z * (1. - .06 * c); float nf = dot(m, FING), np = dot(m, PALM); m = FING * (nf * o - np * s) + PALM * (nf * s + np * o) + vec3(0., 0., m.z); } }
  v = q + uHandL; v.x *= side; n = vec3(m.x * side, m.yz);
 }`)
         .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n { vec3 v0 = position; fist(position, v0, objectNormal); }`)
@@ -210,28 +244,35 @@ void fist(vec3 at, inout vec3 v, inout vec3 n) {
         .replace('#include <begin_vertex>', `#include <begin_vertex>
  { vec3 n0 = normal; fist(position, transformed, n0); }
  // Something thin is held between the index and the middle finger: they open from the knuckles, just as far as it is thick.
- if (uGrip > 0. && reg < 127.5 && position.x > 0.) { vec3 p = position - uHandL; float al = dot(p, FING), k = max(0., al - .074) / .034; if (k > 0. && al < .19 && abs(dot(p, PALM)) < .034 && abs(p.z) < .05) transformed.z += (p.z > .0187 * (1. + .1 * k) ? .55 : -.45) * uGrip * k; }
+ if (uGrip > 0. && reg < 127.5 && position.x > 0.) { vec3 p = position - uHandL; float al = dot(p, FING), k = max(0., al - .080) / .034; if (k > 0. && al < .19 && abs(dot(p, PALM)) < .034 && abs(p.z) < .05) transformed.z += (p.z > .0187 * (1. + .1 * k) ? .55 : -.45) * uGrip * k; }
  // Lips drawn together and forward.
  if (uPuck > 0. && reg > 127.5) { vec3 q = (position - HC) / HS; float w = exp(-pow(q.x / .034, 2.) - pow((q.y + .0605) / .02, 2.)) * smoothstep(.02, .07, q.z) * uPuck; transformed.x -= position.x * .46 * w; transformed.y += (q.y + .0605) * HS * .3 * w; transformed.z += .0095 * w; }
- vMou = vec3(0.); if (uJaw > 0. && reg > 127.5) { vec3 q = (position - HC) / HS; float u = abs(q.x) / .0232, below = -.0605 + .0022 * min(u * u, 1.44) - q.y, lo = step(0., below) * (1. - aHair.z), at = max(0., 1. - u * u), wide = exp(-pow(q.x / .05, 2.)) * smoothstep(-.02, .05, q.z);
-  float k = lo * mix(pow(at, .6), wide, smoothstep(.002, .034, below)) * smoothstep(-.17, -.115, q.y); vMou = vec3(lo, step(abs(below), .006) * step(u, .97) * step(.03, q.z), float(int(reg - 128. + .5) == 16)); transformed.y -= k * uJaw; transformed.z -= k * uJaw * .28; if (reg < 128.5) transformed.z -= smoothstep(1.1, .8, u) * smoothstep(.012, .007, abs(below - .002)) * step(.03, q.z) * min(uJaw * .4, .006); } // the skin behind the lips stays behind them`)
-        .replace('#include <project_vertex>', `float hd = step(127.5, reg); int ri = int(reg - hd * 128. + .5); vPal = mix(uPal[ri], uPal[1] * .5 + uPal[0] * .06, aHair.y) * (aHair.x > 0. ? aHair.x * 1.5 : 1.); vRo = aHair.x > 0. ? .85 : aHair.w > 0. ? .97 : mix(RO[ri], .8, aHair.y); vSkin = ri == 0 ? 1. - aHair.y : 0.; vEye = vec4(normal, ri == 2 ? 1. : 0.); vLoc = vec4(position - HC, aHair.w); vCard = aCard; vReg = reg; vDir = vec3(0.); if (aCard.w > 0.) vDir = normalMatrix * (bindMatrixInverse * (skinMatrix * (bindMatrix * vec4(aDir.xyz, 0.)))).xyz;\n if (hd * uNoHead > .5) transformed = vec3(0., -9., 0.);\n#include <project_vertex>`);
+ if (reg > 127.5) { transformed += aLid.xyz * .016 * uLid + aSmi.xyz * .016 * uSmile; transformed.yz -= aSk.w * uJaw * vec2(1., .28); }`)
+        .replace('#include <project_vertex>', `float hd = step(127.5, reg); int ri = int(reg - hd * 128. + .5); vPal = mix(uPal[ri], uPal[1] * .5 + uPal[0] * .06, aHair.y) * (aHair.x > 0. ? aHair.x * 1.5 : 1.); vRo = aHair.x > 0. ? .85 : aHair.w > 0. ? .97 : mix(RO[ri], .8, aHair.y); vSkin = ri == 0 ? 1. - aHair.y : 0.; vEye = vec4(normal, ri == 2 ? 1. : 0.); vLoc = vec4(position - HC, aHair.w); vCard = aCard; vReg = reg; vSk = aSk; vDir = vec3(0.); if (aCard.w > 0.) vDir = normalMatrix * (bindMatrixInverse * (skinMatrix * (bindMatrix * vec4(aDir.xyz, 0.)))).xyz;\n if (hd * uNoHead > .5) transformed = vec3(0., -9., 0.);\n#include <project_vertex>`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>
-varying vec4 vCard; varying vec3 vDir; varying vec3 vPal; varying vec4 vLoc; varying float vRo; varying float vSkin; varying vec4 vEye; uniform float uRed, uJaw; varying vec3 vMou;
+varying vec4 vCard, vSk; uniform float uOld; uniform vec2 uGaze; varying vec3 vDir; varying vec3 vPal; varying vec4 vLoc; varying float vRo; varying float vSkin; varying vec4 vEye; uniform float uRed;
 ${VEINS}
 ${STRANDS}
 ${CARD}
 #define CLOTHES
 varying float vReg; uniform int uFit; uniform bool uWoman, uNear; uniform vec3 uHandL, uPal[17]; vec3 cl; int mi;
-${CLOTH}`)
-        .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vPal; vec3 pal = vPal; float hs = .5; cl = vec3(0., 1., 0.); mi = int(vReg + .5); if (mi == 5 || mi == 8 || mi == 14) { diffuseColor.rgb += .02; pal += .055; } if (uNear && mi >= 5 && mi <= 14) { cl = cloth(vLoc.xyz + vec3(0., 1.668, .002), mi, uFit, uHandL, uWoman); if (cl.z > 1.5) diffuseColor.rgb = pal = uPal[6]; else if (cl.z > .5) diffuseColor.rgb = pal = uFit == 2 ? vec3(.75, .72, .66) : mix(uPal[5] * .4 + .035, uPal[6] * .8, mi == 6 ? 1. : 0.); diffuseColor.rgb *= cl.y; pal *= cl.y; } if (vLoc.w > .3) { float k = strands(vLoc.xyz, vLoc.w) * .5; diffuseColor.rgb *= k; pal *= k; } if (vCard.w > 0.) { vec2 k = hairs(vCard); if (k.x < .5) discard; hs = k.y; float m = (.62 + .7 * k.y) * mix(.62, 1., smoothstep(0., .4, vCard.y)); diffuseColor.rgb *= m; pal *= m; } float mu = abs(vLoc.x) / .0262; if (uJaw > .001 && vMou.y > .5 && vMou.x > .01 && vMou.x < .99 && (vMou.z > .5 || (mu < .9 && vMou.x < .86 && -.0605 + .0022 * mu * mu - vLoc.y / 1.13 < .0012))) { diffuseColor.rgb = pal = vMou.x < .27 * smoothstep(.005, .016, uJaw) ? vec3(.86, .83, .77) : mix(vec3(.045, .008, .01), vec3(.42, .09, .09), smoothstep(.6, .8, vMou.x)); } if (uRed > .5 && vEye.w > .99) { vec4 v = veins(normalize(vEye.xyz)); diffuseColor.rgb = pal = mix(pal, v.rgb, v.a); }')
-        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = cl.z > .5 && cl.z < 1.5 ? .3 : vRo;').replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n if (uNear && mi >= 5 && mi <= 14) normal = tilt(-vViewPosition, normal, cl.x);')
+${CLOTH}
+${SKIN}
+float skH = 0., skR = -1., skW = 0.;`)
+        .replace('#include <color_fragment>', `#include <color_fragment>\n diffuseColor.rgb *= vPal; vec3 pal = vPal; float hs = .5; cl = vec3(0., 1., 0.); mi = int(vReg + .5); if (mi == 5 || mi == 8 || mi == 14) { diffuseColor.rgb += .02; pal += .055; } if (uNear && mi >= 5 && mi <= 14) { cl = cloth(vLoc.xyz + vec3(0., 1.668, .002), mi, uFit, uHandL, uWoman); if (cl.z > 1.5) diffuseColor.rgb = pal = uPal[6]; else if (cl.z > .5) diffuseColor.rgb = pal = uFit == 2 ? vec3(.75, .72, .66) : mix(uPal[5] * .4 + .035, uPal[6] * .8, mi == 6 ? 1. : 0.); diffuseColor.rgb *= cl.y; pal *= cl.y; } if (vLoc.w > .3) { float k = strands(vLoc.xyz, vLoc.w) * .5; diffuseColor.rgb *= k; pal *= k; } if (vCard.w > 0.) { vec2 k = hairs(vCard); if (k.x < .5) discard; hs = k.y; float m = (.72 + .34 * k.y) * mix(.62, 1., smoothstep(0., .4, vCard.y)); diffuseColor.rgb *= m; pal *= m; } { vec3 q = vLoc.xyz / 1.13; bool hd = vReg > 127.5; int r = mi - (hd ? 128 : 0); float ao = vSk.x;
+  if (r == 0 && vCard.w <= 0. && vLoc.w <= 0.) { float dark = 1. - smoothstep(.10, .45, dot(uPal[0], vec3(.4, .5, .1))); vec3 b0 = mix(vec3(dot(vPal, vec3(.33))), vPal, .80) * vec3(.97, .98, 1.02), c = uNear ? skinTone(b0, q, hd, uWoman, uOld, dark) : b0; float lip = vSk.y; vec3 lc = uWoman ? mix(uPal[4], c * vec3(.80, .50, .52), .3) : mix(uPal[4], c * vec3(.80, .50, .52), .7); if (lip > 0.) c = mix(c, mouthLines(lc, q, 1.), lip * .92);
+   c = mix(c, vec3(.17, .022, .022), smoothstep(.2, .8, vSk.z)); float bare = 1. - clamp(1. - vSkin, 0., 1.); skW = 1.; if (uNear) skH = skinHeight(q, hd, uOld, length(fwidth(q))) * (1. - .7 * lip); float oily = hd ? blob(vec3(abs(q.x), q.yz), vec3(0., .02, .095), vec3(.02, .06, .05)) : 0.; skR = mix(.56 - .12 * oily + (uNear ? .10 * (sn3(q * 260.) - .5) : 0.) + .25 * (1. - bare), uWoman ? .26 : .34, lip); diffuseColor.rgb = pal = c * pow(vec3(ao), vec3(.85, 1.08, 1.14)); }
+  else if (hd && r == 1 && vCard.w <= 0. && vLoc.w <= 0. && ao < .5) { diffuseColor.rgb = pal = uPal[10] * .12; skR = .95; }
+  else if (hd && r == 10) { diffuseColor.rgb = pal = uPal[10] * .7; skR = .95; }
+  else if (hd && (r == 2 || r == 3 || r == 15)) { if (vLoc.y < -.035) { float g1 = abs(fract(abs(vLoc.x) * 128.) - .5) * 2.; diffuseColor.rgb = pal = vec3(.86, .81, .72) * ao * (uNear ? 1. - .45 * smoothstep(.80, 1., g1) : 1.); skR = .3; skW = 0.; } else { vec4 e = eyeball(normalize(vEye.xyz), uPal[2], uPal[3], uPal[15], uGaze); diffuseColor.rgb = pal = e.rgb * mix(.30, 1., ao) * mix(.45, 1., smoothstep(.0068, .0015, vLoc.y - .0034)); skR = .06; } } } if (uRed > .5 && vEye.w > .99 && vLoc.y > -.035) { vec4 v = veins(normalize(vEye.xyz)); diffuseColor.rgb = pal = mix(pal, v.rgb, v.a); }`)
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = skR > 0. ? skR : cl.z > .5 && cl.z < 1.5 ? .3 : vRo;').replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n if (uNear && mi >= 5 && mi <= 14) normal = tilt(-vViewPosition, normal, cl.x); if (vCard.w > 0.) normal = normalize(normal + normalize(vViewPosition) * .55); if (skW > .5 && uNear) normal = tilt(-vViewPosition, normal, skH);')
         // Hair shines in bands across its length: one the colour of the light, one the colour of the hair.
-        .replace('#include <opaque_fragment>', `if (vCard.w > 0.) { vec3 T = normalize(vDir), V = normalize(vViewPosition), Nn = normalize(vNormal), H = normalize(V + normalize((viewMatrix * vec4(.15, 1., .25, 0.)).xyz)); float a = dot(normalize(T + Nn * (.10 + (hs - .5) * .3)), H), b = dot(normalize(T - Nn * (.12 - (hs - .5) * .3)), H); vec3 li = (reflectedLight.directDiffuse + reflectedLight.indirectDiffuse) / max(diffuseColor.rgb, vec3(.012)); outgoingLight += min(li, vec3(1.5)) * (vec3(.10) * pow(max(0., 1. - a * a), 45.) + (vPal * .38 + .01) * pow(max(0., 1. - b * b), 9.)) * smoothstep(.0, .35, vCard.y) * smoothstep(1.05, .55, vCard.y); }
+        .replace('#include <opaque_fragment>', `if (vCard.w > 0.) { vec3 T = normalize(vDir), V = normalize(vViewPosition), Nn = normalize(vNormal), H = normalize(V + normalize((viewMatrix * vec4(.15, 1., .25, 0.)).xyz)); float a = dot(normalize(T + Nn * (.10 + (hs - .5) * .3)), H), b = dot(normalize(T - Nn * (.12 - (hs - .5) * .3)), H); vec3 li = (reflectedLight.directDiffuse + reflectedLight.indirectDiffuse) / max(diffuseColor.rgb, vec3(.012)); outgoingLight += min(li, vec3(1.5)) * (vec3(.10) * pow(max(0., 1. - a * a), 45.) + (vPal * .38 + .01) * pow(max(0., 1. - b * b), 9.)) * .45 * smoothstep(.0, .35, vCard.y) * smoothstep(1.05, .55, vCard.y); }
+if (skW > .5) { vec3 li = reflectedLight.directDiffuse / max(diffuseColor.rgb, vec3(.02)); float l = dot(li, vec3(.33)); outgoingLight += diffuseColor.rgb * vec3(.14, .038, .022) * smoothstep(0., .12, l) * smoothstep(.75, .15, l); }
 #include <opaque_fragment>`)
         // Light passes a little through skin, and cloth is brighter at a grazing angle.
-        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n float rim = pow(1. - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.);\n totalEmissiveRadiance += pal * mix(vec3(.10), vec3(.16, .055, .035) + .10, vSkin) * (.25 + rim * 1.4);`);
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n float rim = pow(1. - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.);\n totalEmissiveRadiance += pal * mix(vec3(.10), vec3(.16, .055, .035) + .10, vSkin) * (skR > 0. ? (.10 + rim * .45) * vSk.x : .25 + rim * 1.4);`);
     };
     this.mat.customProgramCacheKey = () => 'person';
     this.build();
@@ -246,15 +287,17 @@ ${CLOTH}`)
       this.bones[i]!.position.set(p[0] - o[0]!, p[1] - o[1]!, p[2] - o[2]!);
       if (pi >= 0) this.bones[pi]!.add(this.bones[i]!);
     });
-    this.root.add(this.bones[0]!); this.u.handL.value.fromArray(rest[B_HAND_L]!); this.u.fit.value = this.look.outfit; this.u.woman.value = !!this.look.body;
+    this.root.add(this.bones[0]!); this.bones[0]!.scale.setScalar(this.tall); this.u.handL.value.fromArray(rest[B_HAND_L]!); this.u.fit.value = this.look.outfit; this.u.old.value = AGE[this.look.age]!; this.u.woman.value = !!this.look.body;
     this.bones[0]!.updateMatrixWorld(true);
     const inv = rest.map((p) => new THREE.Matrix4().makeTranslation(-p[0], -p[1], -p[2]));
     const sk = new THREE.Skeleton(this.bones, inv);
     this.paint();
-    const make = (l: 0 | 1) => { const m = new THREE.SkinnedMesh(geometry(this.look, l, !l && !this.fine), this.mat); m.bind(sk, new THREE.Matrix4()); m.frustumCulled = false; m.castShadow = true; this.root.add(m); return m; };
+    const make = (l: 0 | 1) => { const m = new THREE.SkinnedMesh(geometry(this.look, l, !l && !this.fine), this.mat); m.bind(sk, new THREE.Matrix4()); m.frustumCulled = false; m.castShadow = true; m.onBeforeShadow = () => m.geometry.setDrawRange(0, m.geometry.userData['solid']); m.onAfterShadow = () => m.geometry.setDrawRange(0, Infinity); /* the shadow needs no single hairs */ this.root.add(m); return m; };
     this.lo = make(1); this.full = () => { this.hi = make(0); this.hi.receiveShadow = true; this.full = null; }; if (this.far) this.hi = this.lo; else { this.full(); this.lo.visible = false; } // the detailed one is made when somebody comes close
     if (this.line) this.root.add(this.line.root); if (this.smoke) this.holdSmoke(); if (this.drink) this.root.add(this.drink.root); if (this.dust) { this.dust = null; this.powder(true); }
   }
+  /** How tall, beside the regular height. */
+  get tall() { return HEIGHTS[this.look.height]!; }
   setLook(l: Look) { this.look = l; const no = this.u.noHead.value; this.build(); this.u.noHead.value = no; }
   setLod(far: boolean) { this.far = far; this.u.near.value = !far; if (!far && this.full) this.full(); if (this.hi !== this.lo) this.hi.visible = !far; this.lo.visible = far || this.hi === this.lo; }
   private far = false; private full: (() => void) | null = null;
@@ -323,9 +366,9 @@ ${CLOTH}`)
   nose(out: THREE.Vector3) { this.root.updateWorldMatrix(true, false); this.bones[B_HEAD]!.updateWorldMatrix(true, false); return this.root.worldToLocal(out.set(0, 0.052 + noseOf(this.look.face)[0], 0.122 + noseOf(this.look.face)[1]).applyMatrix4(this.bones[B_HEAD]!.matrixWorld)); }
   /** How far to move the hips back, bend the back and bend the neck so that the nostrils reach a point. */
   private fit(to: THREE.Vector3, face: number): Fit {
-    const r = meta.rest[this.look.body ? 'f' : 'm'], sit = this.pose === 'sit', y0 = sit ? this.sit.seat + 0.105 : 0.95, o = (a: number, b: number) => [r[a]![1] - r[b]![1], r[a]![2] - r[b]![2]] as const;
+    const r = meta.rest[this.look.body ? 'f' : 'm'], sit = this.pose === 'sit', H1 = this.tall, y0 = sit ? this.sit.seat + 0.105 : 0.95 * H1, o = (a: number, b: number) => [(r[a]![1] - r[b]![1]) * H1, (r[a]![2] - r[b]![2]) * H1] as const;
     const S = o(B_SPINE, B_HIPS), C = o(B_CHEST, B_SPINE), K = o(B_NECK, B_CHEST), H = o(B_HEAD, B_NECK), rot = (v: readonly [number, number], a: number) => [v[0] * Math.cos(a) - v[1] * Math.sin(a), v[0] * Math.sin(a) + v[1] * Math.cos(a)] as const;
-    const cost = (s: number, l: number, n: number) => { let y = y0 + S[0], z = S[1] - s; for (const [v, a] of [[C, l * 0.6], [K, l], [H, l + n * 0.45], [[0.052 + noseOf(this.look.face)[0], 0.122 + noseOf(this.look.face)[1]] as const, l + n]] as const) { const q = rot(v, a); y += q[0]; z += q[1]; } return (y - to.y) ** 2 + (z - to.z) ** 2 + 0.004 * (l + n - face) ** 2 + 0.02 * s * s; };
+    const cost = (s: number, l: number, n: number) => { let y = y0 + S[0], z = S[1] - s; for (const [v, a] of [[C, l * 0.6], [K, l], [H, l + n * 0.45], [[(0.052 + noseOf(this.look.face)[0]) * H1, (0.122 + noseOf(this.look.face)[1]) * H1] as const, l + n]] as const) { const q = rot(v, a); y += q[0]; z += q[1]; } return (y - to.y) ** 2 + (z - to.z) ** 2 + 0.004 * (l + n - face) ** 2 + 0.02 * s * s; };
     let b: [number, number, number] = [0.05, 0.8, 0.2], c = cost(...b); for (let d = 0.2; d > 0.002; d *= 0.72) for (let k = 0; k < 3; k++) for (const [i, e] of [[0, 0.4], [1, 1], [2, 1]] as const) for (const g of [-1, 1]) { const q = [...b] as [number, number, number]; q[i] += g * d * e; if (q[0] < 0 || q[0] > 0.24 || q[1] > 1.35 || q[2] < -0.5 || q[2] > 0.75) continue; const v = cost(...q); if (v < c) { c = v; b = q; } }
     return { slide: b[0], lean: b[1], neck: b[2] };
   }
@@ -334,7 +377,7 @@ ${CLOTH}`)
     if (on === !!this.dust) return; if (!on) { this.dust!.removeFromParent(); this.dust!.dispose(); this.dust = null; return; }
     const at = dustOn(this.look), d = (this.dust = new THREE.InstancedMesh(grains(), powderMat(), at.length)), m = new THREE.Matrix4(), q = new THREE.Quaternion(); at.forEach((p, i) => d.setMatrixAt(i, m.compose(p, q, new THREE.Vector3().setScalar(0.0008 + ((i * 37) % 11) * 0.00011)))); d.frustumCulled = false; d.visible = !this.u.noHead.value; this.bones[B_HEAD]!.add(d);
   }
-  private paint() { const p = palette(this.look, this.kind); this.u.red.value = this.red && !this.shut ? 1 : 0; if (this.shut) p[2] = p[3] = p[15] = p[0]!; this.u.pal.value = p; }
+  private paint() { const p = palette(this.look, this.kind); this.u.red.value = this.red ? 1 : 0; this.u.pal.value = p; }
   dispose() { this.stopLine(); this.smoke?.dispose(); this.smoke = null; this.drink?.dispose(); this.drink = null; this.mat.dispose(); this.hi.skeleton.dispose(); }
 
   private limb(a: number, b: number, rest: THREE.Vector3, d1: THREE.Vector3, d2: THREE.Vector3, restB = rest) {
@@ -388,7 +431,8 @@ ${CLOTH}`)
     const ph = this.phase, br = Math.sin(t * 1.5) * 0.006;
     const T = new THREE.Vector3(), P = new THREE.Vector3(), F = new THREE.Vector3(), N = new THREE.Vector3(), d1 = new THREE.Vector3(), d2 = new THREE.Vector3();
 
-    B[B_HIPS]!.position.set(Math.sin(ph) * 0.014 * w + (w || s ? 0 : Math.sin(t * 0.5) * 0.012), 0.95 - s * (0.95 - this.sit.seat - 0.105) - 0.012 * w + Math.abs(Math.sin(ph)) * 0.022 * w, 0);
+    const H1 = this.tall;
+    B[B_HIPS]!.position.set(Math.sin(ph) * 0.014 * w + (w || s ? 0 : Math.sin(t * 0.5) * 0.012), 0.95 * H1 - s * (0.95 * H1 - this.sit.seat - 0.105) - 0.012 * w + Math.abs(Math.sin(ph)) * 0.022 * w, 0);
     B[B_HIPS]!.quaternion.setFromEuler(e1.set(0, Math.sin(ph) * 0.09 * w, 0));
     const lean0 = s * 0.10 + w * 0.045 + (this.pose === 'dealer' ? 0.05 : 0) + this.reachLean(), ln = this.line && this.line.t < LINE_S ? this.line : null, K = ln?.k ?? 0, lean = ln ? lean0 + (ln.fit.lean - lean0) * K : lean0 + eLean * e;
     const dk = D ? e * (1 - s) : 0; if (D) { const c = Math.cos(D.spin), n = Math.sin(D.spin); B[B_HIPS]!.position.x += (D.x * c + D.z * n) * dk; B[B_HIPS]!.position.y += D.y * dk; B[B_HIPS]!.position.z += (D.z * c - D.x * n) * dk; B[B_HIPS]!.quaternion.setFromEuler(e1.set(0, (D.spin > Math.PI && e < 1 ? D.spin - Math.PI * 2 : D.spin) * dk + D.twist * dk, 0)); }
@@ -419,7 +463,7 @@ ${CLOTH}`)
       B[ft]!.quaternion.setFromUnitVectors(FWD, T.set(x * 0.12, sw * 0.12 * w - s * 0.16, 1).normalize()).premultiply(q1.copy(B[th]!.quaternion).multiply(B[sh]!.quaternion).invert());
     }
     // Arms, in the chest's space (its origin is at 1.28 m when standing)
-    const wide = (this.look.body ? 0.155 : 0.185) + [0, -0.008, 0.018, 0.05][this.look.build]!, chestY = 1.28 + (B[B_HIPS]!.position.y - 0.95);
+    const wide = (this.look.body ? 0.155 : 0.185) + [0, -0.008, 0.018, 0.05][this.look.build]!, chestY = 1.28 + (B[B_HIPS]!.position.y - 0.95 * H1), /** A place on the table, for a chest that is higher or lower than usual. */ felt = (v: THREE.Vector3) => { v.y += (1 - H1) * 0.33; return v.multiplyScalar(1 / H1); };
     const cheer = this.cheerT > 0 ? Math.min(1, this.cheerT * 3, (1.8 - this.cheerT) * 5) : 0;
     if (this.cheerT > 0) this.cheerT -= dt;
     for (const L of [true, false]) {
@@ -427,7 +471,7 @@ ${CLOTH}`)
       T.set(x * (wide + 0.065), -0.36 + Math.abs(sw) * 0.04 * w, 0.03 + sw * 0.2 * w); P.set(x * 0.35, 0, -1);
       F.set(x * 0.06, -1, 0.12 + sw * 0.35 * w); N.set(-x, -0.1, 0.1);
       if (s > 0) {
-        T.lerp(v1.set(x * (0.15 + (L ? 0.02 : 0)), this.sit.table + 0.035 - chestY + Math.sin(t * 0.9 + x) * 0.003, this.sit.reach - 0.12 - lean * 0.1), s);
+        T.lerp(felt(v1.set(x * (0.15 + (L ? 0.02 : 0)), this.sit.table + 0.035 - chestY + Math.sin(t * 0.9 + x) * 0.003, this.sit.reach - 0.12 - lean * 0.1)), s);
         P.lerp(v1.set(x * 0.9, -0.7, -0.4), s); F.lerp(v1.set(-x * 0.42, -0.05, 1), s); N.lerp(v1.set(0, -1, 0), s);
       } else if (this.pose === 'dealer') {
         T.set(x * 0.2, 0.93 + 0.035 - chestY, 0.32); P.set(x * 1, -0.6, -0.5); F.set(-x * 0.35, -0.1, 1); N.set(0, -1, 0);
@@ -435,7 +479,7 @@ ${CLOTH}`)
       if (this.folded) { T.set(x * (L ? 0.035 : 0.05), -0.4 + (L ? 0.015 : 0), L ? 0.225 : 0.195); P.set(x, -0.3, -0.35); F.set(-x * 0.75, -0.75, 0.12); N.set(0, 0.1, -1); }
       if (cheer) { T.lerp(v1.set(x * 0.3, 0.42 + Math.sin(t * 14 + x) * 0.03, 0.16), cheer); P.lerp(v1.set(x, -0.3, 0), cheer); F.lerp(v1.set(0, 1, 0.1), cheer); N.lerp(v1.set(0, 0, 1), cheer); }
       if (em && !ln) { // where the hands go in each gesture
-        const k = e, g = (tx: number, ty: number, tz: number, px: number, py: number, pz: number, fx: number, fy: number, fz: number, nx: number, ny: number, nz: number) => { T.lerp(v1.set(tx, ty, tz), k); P.lerp(v1.set(px, py, pz), k); F.lerp(v1.set(fx, fy, fz), k); N.lerp(v1.set(nx, ny, nz), k); };
+        const k = e, g = (tx: number, ty: number, tz: number, px: number, py: number, pz: number, fx: number, fy: number, fz: number, nx: number, ny: number, nz: number) => { T.lerp(s && (em === 'rage' || em === 'bang') ? felt(v1.set(tx, ty, tz)) : v1.set(tx, ty, tz), k); P.lerp(v1.set(px, py, pz), k); F.lerp(v1.set(fx, fy, fz), k); N.lerp(v1.set(nx, ny, nz), k); };
         if (em === 'wave' && !L) g(-0.33, 0.4, 0.14, -1, -0.5, 0, Math.sin(et * 11) * 0.5, 1, 0.08, 0, 0, 1);
         else if (em === 'clap') { const c = Math.abs(Math.sin(et * 9)); g(x * (0.035 + 0.1 * c), 0.03, 0.31, x, -0.7, -0.2, -x * 0.12, 0.75, 0.7, -x, 0, 0); }
         else if (em === 'laugh') g(x * 0.1, -0.17, 0.2, x, -0.4, -0.3, -x, 0.05, 0.25, 0, 0, -1);
@@ -466,11 +510,12 @@ ${CLOTH}`)
     if (em && (em === 'clap' || em === 'bang' || em === 'rage' || D)) { const n = em === 'clap' ? Math.floor((et * 9) / Math.PI) : D ? Math.floor((et * DANCES[em]!) / 60) : em === 'rage' ? Math.floor((et - 0.04) / 0.36) : Math.floor((et - 0.04) / 0.42); if (n > this.emN && et < EMOTES[em] - 0.3) { this.emN = n; this.onEm(n); } }
     // Blinking: for a moment the eyeballs take the colour of the lids.
     this.blink -= dt;
-    const shut = this.blink < 0.11;
+    // The lids come down and go up; in a laugh the eyes narrow, and they wander a little by themselves.
+    const glad = Math.max(em === 'laugh' ? e : 0, em === 'kiss' ? e * 0.4 : 0, D ? e * 0.6 : 0, this.cheerT > 0 ? Math.min(1, this.cheerT * 3) : 0), k = Math.min(1, dt * 9);
+    this.u.lid.value = Math.max(this.blink < 0.16 ? Math.sin((Math.max(0, this.blink) / 0.16) * Math.PI) : 0, em === 'laugh' ? e * 0.42 : 0, em === 'kiss' ? e * 0.8 * (1 - ss(0.9, 1.3, et)) : 0, em === 'facepalm' ? e : 0);
+    this.u.smile.value += (glad - (em === 'rage' ? e * 0.35 : 0) - this.u.smile.value) * k;
+    if ((this.look1 -= dt) < 0) { this.look1 = 0.7 + Math.random() * 2.6; const far = Math.random() < 0.3 ? 0.2 : 0.07; this.at.set((Math.random() - 0.5) * 2 * far, (Math.random() - 0.5) * far); } this.u.gaze.value.lerp(this.at, Math.min(1, dt * 26));
     if (this.blink < 0) this.blink = 1.8 + Math.random() * 4;
-    if (shut !== this.shut) {
-      this.shut = shut; this.paint();
-    }
     if (dr) { dr.update(dt, this.near && !(ln && !(this.tray && s > 0.5))); if (dr.over) { dr.dispose(); this.drink = null; } }
     if (sm) {
       this.root.updateWorldMatrix(true, true); const tip = sm.stick.localToWorld(new THREE.Vector3(0, 0.06, 0)), mouth = this.inRoot(0, 0.032, 0.125, new THREE.Vector3()), fwd = v5.set(0, -0.12, 1).transformDirection(B[B_HEAD]!.matrixWorld).clone();
