@@ -50,9 +50,12 @@ export class View {
   }
   /** Start a smooth move from the present picture to the next one. */
   blend() { this.k = 0; this.p0.copy(this.cam.position); this.q0.copy(this.cam.quaternion); this.f0 = this.cam.fov; }
+  /** The view goes on turning for a moment after a quick swipe: pixels a second, sideways and up. */
+  private glide = { x: 0, y: 0 };
+  flick(x: number, y: number) { const on = this.mode !== 'close' && Math.hypot(x, y) > 260, k = on ? Math.min(1, 1900 / Math.hypot(x, y)) : 0; this.glide.x = x * k; this.glide.y = y * k; }
   drag(dx: number, dy: number, h: number) {
     if (this.mirror) { this.spin += dx * 0.011; return; }
-    if (this.facing) { this.self = 0; this.blend(); } const s = (2.3 / h) * settings.look;
+    if (this.facing) { this.self = 0; this.blend(); } const near = this.mode === 'close', u = Math.min(innerWidth, h), s = (near ? 2.3 / h : 2.75 / Math.max(u, 340)) * settings.look; if (!near) dy *= 0.72; // a swipe across the phone turns the view by about 160 degrees
     if (this.mode === 'close') { this.pan.x = THREE.MathUtils.clamp(this.pan.x - dx * s * 0.6, -0.9, 0.9); this.pan.y = THREE.MathUtils.clamp(this.pan.y - dy * s * 0.6, -0.7, 0.7); } // the table moves along with the finger
     else if (this.mode === 'float') { this.fyaw += dx * s; this.fpitch = THREE.MathUtils.clamp(this.fpitch + dy * s, -1.45, 1.2); }
     else if (this.third) { this.yaw -= dx * s; this.pitch = THREE.MathUtils.clamp(this.pitch - dy * s, -1.18, 0.2); } // around the character: the picture turns to where the finger goes, and down lifts the camera
@@ -141,6 +144,7 @@ export class View {
     me.p.headYaw = 0; me.p.headPitch = 0; return 62;
   }
   update(dt: number, me: Body | undefined, table: TableView | undefined, walkTo: (x: number, z: number, ry: number) => void) {
+    if (this.glide.x || this.glide.y) { const g = this.glide; if (this.mode === 'close') g.x = g.y = 0; else this.drag(g.x * dt, g.y * dt, innerHeight); const k = Math.exp(-dt * 7.5); g.x *= k; g.y *= k; if (Math.hypot(g.x, g.y) < 14) g.x = g.y = 0; }
     let fov = this.fov; const e = new THREE.Euler(0, 0, 0, 'YXZ'); this.moving = false;
     if (this.drift) { this.dt += dt; const a = this.dt * 0.22; this.pos.set(Math.sin(a) * 0.7, 1.75 + Math.sin(a * 0.7) * 0.12, PLAZA_Z + 5.9 - Math.cos(a * 0.6) * 0.5); this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(0, 2.05, PLAZA_Z); this.q.copy(this.want.quaternion); fov = this.cam.aspect < 1 ? 62 : 56; }
     else if (this.mirror && me) {

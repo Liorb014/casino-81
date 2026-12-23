@@ -407,12 +407,13 @@ turner.querySelectorAll<HTMLButtonElement>('button').forEach((x) => {
 // ---- fingers, mouse and keys
 const P = new Map<number, { x: number; y: number; sx: number; sy: number; t: number }>(); let pinch = 0, held = 0;
 const gl = document.getElementById('gl') as HTMLCanvasElement;
-gl.addEventListener('pointerdown', (e) => { wake(); (document.activeElement as HTMLElement | null)?.blur?.(); gl.setPointerCapture(e.pointerId); P.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() }); pinch = 0; clearTimeout(held); if (P.size === 1 && signedIn) held = window.setTimeout(() => hold(e.pointerId), 480); });
+gl.addEventListener('pointerdown', (e) => { wake(); (document.activeElement as HTMLElement | null)?.blur?.(); W.view.flick(0, 0); swipe = { x: 0, y: 0, at: performance.now() }; gl.setPointerCapture(e.pointerId); P.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() }); pinch = 0; clearTimeout(held); if (P.size === 1 && signedIn) held = window.setTimeout(() => hold(e.pointerId), 480); });
+let swipe = { x: 0, y: 0, at: 0 };
 gl.addEventListener('pointermove', (e) => {
   const p = P.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
-  if (P.size === 2) { const [a, b] = [...P.values()]; const d = Math.hypot(a!.x - b!.x, a!.y - b!.y); if (pinch) W.view.zoom(pinch / d); pinch = d; a!.t = b!.t = 0; } else if (Math.hypot(p.x - p.sx, p.y - p.sy) > 6 || !p.t) { p.t = 0; W.view.drag(dx, dy, innerHeight); }
+  if (P.size === 2) { const [a, b] = [...P.values()]; const d = Math.hypot(a!.x - b!.x, a!.y - b!.y); if (pinch) W.view.zoom(pinch / d); pinch = d; a!.t = b!.t = 0; } else if (Math.hypot(p.x - p.sx, p.y - p.sy) > 6 || !p.t) { p.t = 0; W.view.drag(dx, dy, innerHeight); const now = performance.now(), dt = Math.max(1, now - swipe.at) / 1000, k = Math.min(1, dt / 0.05); if (dt > 0.12) swipe = { x: 0, y: 0, at: now }; else { swipe.x += (dx / dt - swipe.x) * k; swipe.y += (dy / dt - swipe.y) * k; swipe.at = now; } }
 });
-const lift = (e: PointerEvent) => { clearTimeout(held); const p = P.get(e.pointerId); P.delete(e.pointerId); pinch = 0; if (p && p.t && performance.now() - p.t < 450 && e.type === 'pointerup' && signedIn) tap(e.clientX, e.clientY); };
+const lift = (e: PointerEvent) => { clearTimeout(held); const p = P.get(e.pointerId); if (p && !p.t && P.size === 1 && e.type === 'pointerup' && performance.now() - swipe.at < 60) W.view.flick(swipe.x, swipe.y); P.delete(e.pointerId); pinch = 0; if (p && p.t && performance.now() - p.t < 450 && e.type === 'pointerup' && signedIn) tap(e.clientX, e.clientY); };
 gl.addEventListener('pointerup', lift); gl.addEventListener('pointercancel', lift); gl.addEventListener('wheel', (e) => { e.preventDefault(); W.view.zoom(e.deltaY > 0 ? 1.08 : 0.925); }, { passive: false });
 const ray = new THREE.Raycaster();
 /** A long press on the player's own character opens what it can do. Through its own eyes, or close to the table, there is nothing else to press on, so anywhere will do. */
