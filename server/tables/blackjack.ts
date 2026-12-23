@@ -176,7 +176,7 @@ export class Blackjack extends Table {
       pay(s!.pid, h.bet, Math.floor(h.bet * mult));
       for (const b of h.backs) pay(b.pid, b.amt, Math.floor(b.amt * mult));
     }
-    this.show(now); this.step = null;
+    this.gain(this.wins); this.show(now); this.step = null;
   }
   private over() {
     this.spots.forEach((s, i) => { if (s?.leaving && this.seats[i] === s.pid) this.seats[i] = null; });
@@ -220,6 +220,7 @@ export class Blackjack extends Table {
     while (this.step && this.until && now >= this.until) { const f = this.step; this.step = null; f(); this.dirty = true; }
   }
 
+  private stakeOf(pid: number) { let t = 0; for (const s of this.spots) for (const h of s?.hands ?? []) { if (s!.pid === pid) t += h.bet; for (const b of h.backs) if (b.pid === pid) t += b.amt; } return t; }
   view(pid: number, now: number) {
     const T = this.turn;
     const mine = T && this.spots[T.seat]?.pid === pid ? this.spots[T.seat]!.hands[T.hand]! : null;
@@ -230,6 +231,7 @@ export class Blackjack extends Table {
       turn: T, ready: [...this.ready],
       can: mine ? { double: this.canDouble(mine), split: this.canSplit(this.spots[T!.seat]!, mine) } : null,
       wins: [...this.wins].map(([p, w]) => [p, w.stake, w.back]),
+      piles: this.piles((p) => (this.phase === 'show' ? 0 : this.stakeOf(p))),
       spots: this.spots.map((s) => s && {
         p: s.pid,
         hands: s.hands.map((h) => ({

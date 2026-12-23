@@ -36,6 +36,11 @@ export abstract class Table {
     this.seats = SEATS[game].map(() => null);
     if (game === 'blackjack' && solo === null) this.stands = STANDS.map(() => null);
   }
+  /** What each player has won here since sitting down: the chips that stand beside them on the table. A loss comes out of it. */
+  protected gains = new Map<number, number>();
+  protected gain(wins: Iterable<[number, { stake: number; back: number }]>) { for (const [p, w] of wins) if (this.seats.includes(p)) this.gains.set(p, Math.max(0, (this.gains.get(p) ?? 0) + w.back - w.stake)); }
+  /** The same, without the chips that are out on the table right now. */
+  protected piles(out: (pid: number) => number): [number, number][] { return [...this.gains].map(([p, n]): [number, number] => [p, this.seats.includes(p) ? n - out(p) : 0]).filter(([, n]) => n > 0); }
   people(): number[] { return [...this.seats, ...this.stands].filter((p): p is number => p !== null); }
   has(pid: number) { return this.seats.includes(pid) || this.stands.includes(pid); }
   seatFree(i: number) { return this.seats[i] === null; }
@@ -48,7 +53,7 @@ export abstract class Table {
       s = this.seats.map((_, i) => i).filter((i) => this.seats[i] === null).sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0] ?? -1;
     }
     if (s < 0 || s >= this.seats.length || this.seats[s] !== null) throw new Refuse('seat_taken');
-    this.seats[s] = pid;
+    this.seats[s] = pid; this.gains.delete(pid);
     this.dirty = true;
     return s;
   }
@@ -63,7 +68,7 @@ export abstract class Table {
   leave(pid: number) {
     this.seats = this.seats.map((p) => (p === pid ? null : p));
     this.stands = this.stands.map((p) => (p === pid ? null : p));
-    this.ready.delete(pid); this.bots.delete(pid);
+    this.ready.delete(pid); this.bots.delete(pid); this.gains.delete(pid);
     this.dirty = true;
   }
   /** Players who stayed away: a bot ends the round for them. */

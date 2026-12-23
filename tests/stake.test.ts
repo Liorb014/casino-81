@@ -5,6 +5,7 @@ import { Crash } from '../server/tables/crash.ts';
 import { Poker } from '../server/tables/poker.ts';
 import { Roulette } from '../server/tables/roulette.ts';
 import { Slots } from '../server/tables/slots.ts';
+import { columns, split } from '../src/three/pieces.ts';
 import { Purse, rng } from './helpers.ts';
 
 describe('the counter of a round', () => {
@@ -45,4 +46,17 @@ describe('the counter of a round', () => {
     act('bet', { spot: 'n17', amt: 10 }); act('ready'); r.act(2, { t: 'ready' }, 0); r.tick(100); expect(r.phase).toBe('spin'); expect(() => act('undo')).toThrow('closed'); let n = 100; while (r.phase !== 'show' as string) r.tick((n += 100)); for (const p of [1, 2]) r.skip(p, n); while (r.phase !== 'bet' as string) r.tick((n += 100)); expect(v().undo).toBe(false);
     for (let i = 0; i < 120; i++) { r.act(1, { t: 'bet', spot: 'red', amt: 5 }, n); for (const p of [1]) r.act(p, { t: 'ready' }, n); while (r.phase !== 'show' as string) r.tick((n += 1000)); r.skip(1, n); while (r.phase !== 'bet' as string) r.tick((n += 100)); } expect(v().history.length).toBe(100);
   });
+  it('stands what a player has won beside them, takes the next bets out of it, and clears it when they get up', () => {
+    const b = new Purse([1, 2, 3], 1e7), t = new Blackjack(1, 'blackjack', 0, null, b, rng); t.sit(1, 1); t.sit(2, 2); t.stand(3); let n = 0; const pile = (p: number) => (t.view(p, n) as any).piles.find((x: any) => x[0] === p)?.[1] ?? 0, G = new Map([[1, 0], [2, 0]]); let grew = 0;
+    for (let i = 0; i < 300; i++) {
+      for (const p of [1, 2]) { const before = pile(p); t.act(p, { t: 'bet', seat: p, amt: 50 }, n); expect(pile(p)).toBe(Math.max(0, before - 50)); } t.act(3, { t: 'bet', seat: 1, amt: 100 }, n); for (const p of [1, 2]) t.act(p, { t: 'ready' }, n);
+      while (t.phase !== 'show' as string) { n += 100; t.tick(n); if (t.turn) t.act(t.spots[t.turn.seat]!.pid, { t: 'stand' }, n); }
+      for (const p of [1, 2]) { const w = t.wins.get(p)!, v = Math.max(0, G.get(p)! + w.back - w.stake); if (v > G.get(p)!) grew++; G.set(p, v); expect(pile(p)).toBe(v); } expect(pile(3)).toBe(0); for (const p of [1, 2, 3]) t.skip(p, n); while (t.phase !== 'bet' as string) t.tick((n += 100));
+    }
+    expect(grew).toBeGreaterThan(100); t.leave(1); t.sit(1, 1); expect(pile(1)).toBe(0);
+    const c = new Purse([1, 2, 3], 1e6), q = new Poker(1, 'poker', 0, null, c, rng); for (const p of [1, 2, 3]) q.sit(p); const H = new Map([[1, 0], [2, 0], [3, 0]]); let hands = 0, k = 0;
+    while (hands < 100) { k += 400; if (q.phase === 'show') for (const p of [1, 2, 3]) q.skip(p, k); const was = q.phase; q.tick(k); const v = new Map<number, number>((q.view(1, k) as any).piles); if (was !== 'show' && q.phase === 'show') { hands++; for (const [p, w] of q.wins) H.set(p, Math.max(0, H.get(p)! + w.back - w.stake)); } for (const p of [1, 2, 3]) expect(v.get(p) ?? 0).toBe(Math.max(0, H.get(p)! - (q.busy() ? q.hand.find((x) => x.pid === p)?.put ?? 0 : 0)));
+      if (q.phase === 'wait') for (const p of [1, 2, 3]) q.act(p, { t: 'ready' }, k); const p = q.hand[q.turn]; if (p && q.phase !== 'show') { const can = (q.view(p.pid, k) as any).can; q.act(p.pid, { t: can.call ? 'call' : 'check' }, k); } }
+  });
+  it('makes columns of one value each', () => { for (const a of [5, 40, 455, 1230, 26_785, 999_995]) { const c = columns(a); expect(c.reduce((x, y) => x + y, 0)).toBe(Math.min(a, a % 10_000 + 360_000)); for (const x of c) expect(new Set(split(x)).size).toBe(1); } });
 });

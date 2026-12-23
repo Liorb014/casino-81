@@ -53,6 +53,11 @@ export function split(amount: number, max = 14): number[] {
   for (let i = CHIPS.length - 1; i >= 0; i--) while (amount >= CHIPS[i]![0] && out.length < max) { out.push(i); amount -= CHIPS[i]![0]; }
   return out;
 }
+/** A player's own chips in columns, one for each value, the dearest first. Each column is an amount that splits into its own value only. */
+export function columns(amount: number): number[] {
+  const out: number[] = []; for (let i = CHIPS.length - 1; i >= 0; i--) { const v = CHIPS[i]![0], top = i === CHIPS.length - 1; let n = Math.floor(amount / v); amount -= n * v; if (top) n = Math.min(n, 36); for (; n > 0; n -= 12) out.push(v * Math.min(12, n)); }
+  return out;
+}
 /** `on` and `off` are the times between which the stack is there, for chips that are about to go or to come. */
 export interface Stack { x: number; y: number; z: number; amount: number; on?: number; off?: number }
 interface Flight { from: THREE.Vector3; to: THREE.Vector3; chips: number[]; t: number; d: number; low: number }

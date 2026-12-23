@@ -135,7 +135,7 @@ export class Poker extends Table {
     }
     this.wins.clear();
     for (const p of this.hand) { p.bet = 0; if (p.pid === DEALER) continue; this.bank.settle(p.pid, p.put, p.won); if (p.put) this.wins.set(p.pid, { stake: p.put, back: p.won }); }
-    const others = [...this.ready].filter((p) => !this.wins.has(p)); this.show(now); this.step = null; for (const p of others) this.ready.add(p); // whoever came back during the hand is still in
+    this.gain(this.wins); const others = [...this.ready].filter((p) => !this.wins.has(p)); this.show(now); this.step = null; for (const p of others) this.ready.add(p); // whoever came back during the hand is still in
   }
   /** The dealer knows only its own two cards and the board, like any player, and guesses how good they are by trying out what could come. */
   private dealerPlays(p: P, now: number, calm = false) {
@@ -192,6 +192,7 @@ export class Poker extends Table {
       turn: me && this.busy() ? me.seat : -1, seats, ready: [...this.ready], out: [...this.out],
       can: mine ? { call: Math.min(this.cur - mine.bet, mine.stack), min: Math.min(mine.bet + mine.stack, this.cur + this.minRaise), max: this.hand.some((q) => q !== mine && !q.folded && q.stack > 0) ? mine.bet + mine.stack : 0 } : null,
       wins: [...this.wins].map(([p, w]) => [p, w.stake, w.back]),
+      piles: this.piles((p) => (this.busy() ? this.hand.find((q) => q.pid === p)?.put ?? 0 : 0)),
     };
   }
 }

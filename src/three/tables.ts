@@ -8,7 +8,7 @@ import { PAYS, SLICES, SYMBOLS } from '../../shared/wheel.ts';
 import { MAX_X, multAt } from '../../shared/crash.ts';
 import { HAND_NAMES } from '../../shared/poker.ts';
 import { SPIN_MS, STRIP } from '../../shared/slots.ts';
-import { Card, ChipField, type Stack } from './pieces.ts';
+import { Card, ChipField, columns, type Stack } from './pieces.ts';
 import { Person } from './people.ts';
 import { ARC, FONT, GAME_COLOR, bjTop, crashTop, dropLabel, glow, label, neon, payGlass, pkTop, reelStrip, rlTop, slotArt, tex, topper, rouletteRing, wheelFace, wheelTop, wood, type Top } from './textures.ts';
 import { sound } from '../sound.ts';
@@ -229,7 +229,7 @@ export class TableView {
   /** Until when the player's own chips are put down by the dragged hand, and what to do once the table shows them. */
   byHand = 0; onLaid: () => void = () => {};
   /** A player puts chips down: they fly from their place, and the arm goes after them. */
-  private lay(pid: number, to: THREE.Vector3, amount: number) { if (pid === this.ctx.me() && performance.now() < this.byHand) { this.byHand = 0; this.ctx.person(pid)?.reach(to); return this.onLaid(); } this.ctx.chips.fly(this.purse(pid), to, amount); this.ctx.person(pid)?.reach(to); sound.chip(this.near()); }
+  private lay(pid: number, to: THREE.Vector3, amount: number) { if (pid === this.ctx.me() && performance.now() < this.byHand) { this.byHand = 0; this.ctx.person(pid)?.reach(to); return this.onLaid(); } this.ctx.chips.fly(this.home(pid), to, amount); this.ctx.person(pid)?.reach(to); sound.chip(this.near()); }
   /** The place in the room of what spotAt() found. */
   spotPos(s: { seat?: number; spot?: string }): THREE.Vector3 {
     const g = this.info.game, y = TOP_Y + 0.002; if (g === 'blackjack') { const x = this.msg?.s.spots[s.seat!], own = !x || x.p === this.ctx.me(), c = bjPoint(s.seat!, BJ.betR, own ? 0 : 0.165); return this.world(c.x, y, c.z); }
@@ -241,6 +241,22 @@ export class TableView {
   private purse(pid: number) {
     const i = this.msg!.seats.indexOf(pid); if (i >= 0) { const s = SEATS[this.info.game][i]!; return this.world(s.x + Math.sin(s.ry) * 0.42, TOP_Y + 0.03, s.z + Math.cos(s.ry) * 0.42); }
     const p = this.ctx.person(pid); return p ? p.root.position.clone().setY(1.05) : this.world(0, 1, 1.8);
+  }
+  /** Where the chips that a player has won stand: at the edge of the table, by their right hand. */
+  private pileAt(seat: number, across = 0, deep = 0) { const p = this.info.game === 'poker' ? pkPoint(seat, 0.11 + deep, 0.215 + across) : bjPoint(seat, 1.365 - deep, 0.165 + across); return { x: p.x, z: p.z }; }
+  /** Where a player's chips come from and go back to: the pile beside them when they have one. */
+  private home(pid: number) { const i = this.msg!.seats.indexOf(pid); if (i < 0 || !(this.pile.get(pid) || (this.msg!.s.piles ?? []).some((x: any) => x[0] === pid))) return this.purse(pid); const p = this.pileAt(i, 0.06, 0.03); return this.world(p.x, TOP_Y + 0.02, p.z); }
+  /** The piles as they were before the round was paid, and when what was won reaches them. */
+  private pile = new Map<number, number>();
+  private applyPiles(m: TableMsg, old: TableMsg | null, tag: (...a: any[]) => void, st: Stack[], wait: number) {
+    const now = new Map<number, number>(m.s.piles ?? []), show = m.s.phase === 'show', due = this.settled + wait * 1000, paid = !show || performance.now() >= due; if (show && old && old.s.phase !== 'show') { this.pile = new Map(old.s.piles ?? []); setTimeout(() => { if (this.msg?.s.phase === 'show' && this.msg.s.round === m.s.round) { const a = this.at; this.apply(this.msg); this.at = a; } }, wait * 1000 + 30); }
+    m.seats.forEach((p, seat) => {
+      if (p === null) return; const n = now.get(p) ?? 0, was = show && !paid ? this.pile.get(p) ?? 0 : n;
+      const wide = this.info.game === 'poker' ? 2 : 3, put = (amount: number, on?: number, off?: number) => columns(amount).slice(0, 8).forEach((a, i) => { const q = this.pileAt(seat, (i % wide) * 0.079, Math.floor(i / wide) * 0.079), w = toWorld(this.pose, q.x, q.z); st.push({ x: w.x, y: TOP_Y + 0.002, z: w.z, amount: a, on, off }); });
+      put(was, undefined, was === n ? undefined : due); if (was !== n) put(n, due);
+      if (was) { const c = columns(was), q = this.pileAt(seat, Math.min(wide - 1, c.length - 1) * 0.0395, Math.ceil(Math.min(8, c.length) / wide) * 0.079 - 0.012); tag('g' + seat, '+' + money(was), q.x, TOP_Y + 0.06, q.z, { h: 0.06, color: '#7dffb0' }); }
+    });
+    if (!show) this.pile = now;
   }
   private tag(key: string, text: string | null, x: number, y: number, z: number, o: { color?: string; bg?: string; h?: number; border?: string } = {}) {
     const old = this.tags.get(key), k = text === null ? '' : text + (o.color ?? '') + (o.bg ?? '');
@@ -260,7 +276,7 @@ export class TableView {
     const t = this.settled + wait * 1000, s = { x: at.x, y: at.y, z: at.z }, C = this.ctx.chips;
     if (back <= 0) { st.push({ ...s, amount: amt, off: t }); if (ended) { C.fly(at, bank, amt, 1.15, wait, 0.07); const to = this.world(0, TOP_Y, 0).lerp(at, 0.55); setTimeout(() => { this.dealer.reach(to, 0.9); sound.chip(this.near()); }, wait * 1000 - 150); } return; }
     const more = back - amt, side = this.world(0.075, 0, 0).sub(this.world(0, 0, 0)), by = at.clone().add(side), go = more > 0 ? 1.75 : 0.9; st.push({ ...s, amount: amt, off: t + go * 1000 }); if (more > 0) st.push({ x: by.x, y: by.y, z: by.z, amount: more, on: t + 950, off: t + go * 1000 });
-    if (!ended) return; if (more > 0) { C.fly(bank, by, more, 0.95, wait, 0.12); setTimeout(() => sound.chip(this.near()), wait * 1000 + 900); } C.fly(at, this.purse(pid), back, 0.95, wait + go, 0.1);
+    if (!ended) return; if (more > 0) { C.fly(bank, by, more, 0.95, wait, 0.12); setTimeout(() => sound.chip(this.near()), wait * 1000 + 900); } C.fly(at, this.home(pid), back, 0.95, wait + go, 0.1);
   }
   /** New state from the server. */
   apply(m: TableMsg) {
@@ -268,8 +284,8 @@ export class TableView {
     const st: Stack[] = [], g = this.info.game, y = TOP_Y + 0.002, used = new Set<string>();
     const add = (x: number, z: number, amount: number, yy = y) => { const w = toWorld(this.pose, x, z); st.push({ x: w.x, y: yy, z: w.z, amount }); return new THREE.Vector3(w.x, yy, w.z); };
     const tag = (key: string, ...a: any[]) => { used.add(key); (this.tag as any)(key, ...a); };
-    if (g === 'blackjack') this.applyBlackjack(m, old, add, tag, st);
-    else if (g === 'poker') this.applyPoker(m, old, add, tag, st);
+    if (g === 'blackjack') { this.applyBlackjack(m, old, add, tag, st); this.applyPiles(m, old, tag, st, 3.75); }
+    else if (g === 'poker') { this.applyPoker(m, old, add, tag, st); this.applyPiles(m, old, tag, st, 2.4); }
     else if (g === 'slots') this.applySlots(m, old, tag);
     else if (g === 'crash') {
       const O = new Map<number, number>((old?.s.bets ?? []).map((b: any) => [b[0], b[1]]));
@@ -357,7 +373,7 @@ export class TableView {
     /** The middle of the table is laid out for whoever is looking, so the shared cards are never upside down. */
     const mid = (x: number, z: number) => pokerMid(mySeat, x, z);
     const want = new Map<string, { code: number; p: THREE.Vector3; q: THREE.Quaternion; order: number; big: number; at: THREE.Vector3 }>(), same = !!old && old.s.round === S.round, deal = S.phase === 'pre' && old?.s.phase === 'wait', live = S.seats.filter(Boolean).length;
-    let k = 0, bets = 0, oldBets = 0; const purse = (seat: number, pid: number) => (seat === 6 ? this.world(0, TOP_Y + 0.05, -0.8) : this.purse(pid));
+    let k = 0, bets = 0, oldBets = 0; const purse = (seat: number, pid: number) => (seat === 6 ? this.world(0, TOP_Y + 0.05, -0.8) : this.home(pid));
     const pot = mid(0, -0.2), potW = this.world(pot.x, y, pot.z), over = S.phase === 'show', ended = over && old?.s.phase !== 'show';
     S.seats.forEach((s: any, seat: number) => {
       const o = same ? old!.s.seats[seat] : null; if (o) oldBets += o.bet; if (!s) return; const order = k++, own = s.p === me, a = pkPoint(seat, 0).a, open = !own && s.cards?.length === 2; bets += s.bet;
