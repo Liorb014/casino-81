@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 import { createApp } from '../server/app.ts';
 import { FileStore } from '../server/store.ts';
+import { Gate, Stats } from '../server/stats.ts';
 
 let app: ReturnType<typeof createApp>, base = '', store: FileStore;
 beforeEach(async () => { store = new FileStore(); await store.init(); app = createApp({ store, tickMs: 15 }); await new Promise<void>((r) => app.server.listen(0, r)); base = `127.0.0.1:${(app.server.address() as AddressInfo).port}`; });
@@ -124,5 +125,12 @@ describe('activity for the owner', () => {
       delete process.env['STATS_KEY']; expect((await get()).status).toBe(404); process.env['STATS_KEY'] = 'only-a-test'; expect((await get()).status).toBe(401); expect((await get({ authorization: 'Bearer no' })).status).toBe(401);
       const r = await get({ authorization: 'Bearer only-a-test' }); expect(r.status).toBe(200); expect(r.headers.get('access-control-allow-origin')).toBe('*'); expect(await r.json()).toMatchObject({ game: 'Casino 81', rooms: 0, players: 0, bots: 0, visitors: 0, lastPlayerAt: null });
     } finally { if (saved === undefined) delete process.env['STATS_KEY']; else process.env['STATS_KEY'] = saved; }
+  });
+  it('without its own key, asks the server of the activity page about a key, remembers the answer and never floods it', async () => {
+    const asks: string[] = []; let down = false; const gate = new Gate('x', async (_u, a) => { asks.push(a); if (down) throw new Error('down'); return a === 'Bearer right' ? 200 : 401; }), st = new Stats(app.casino, gate), get = async (k?: string, m = 'GET') => (await st.answer(m, k && `Bearer ${k}`)).status;
+    const saved = process.env['STATS_KEY']; delete process.env['STATS_KEY']; try {
+      expect(await get()).toBe(401); expect(await get(undefined, 'OPTIONS')).toBe(204); expect(asks.length).toBe(0); expect(await get('right')).toBe(200); expect(await get('right')).toBe(200); expect(await get('nope')).toBe(401); expect(await get('nope')).toBe(401); expect(asks).toEqual(['Bearer right', 'Bearer nope']);
+      down = true; expect(await get('other')).toBe(503); down = false; for (let i = 0; i < 12; i++) await get('guess' + i); expect(asks.length).toBe(10); expect(await get('right')).toBe(200); expect(await get('new')).toBe(503);
+    } finally { if (saved !== undefined) process.env['STATS_KEY'] = saved; }
   });
 });

@@ -47,7 +47,7 @@ export function createApp({ store, dist, rng, tickMs = 60 }: AppOptions) {
 
   const stats = new Stats(casino);
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
-    if (path === '/api/stats') { const a = stats.answer(req.method, req.headers.authorization); res.writeHead(a.status, a.headers); res.end(a.body); return; }
+    if (path === '/api/stats') { const a = await stats.answer(req.method, req.headers.authorization); res.writeHead(a.status, a.headers); res.end(a.body); return; }
     if (path === '/api/health') return json(res, 200, { ok: true, online: casino.online(), tables: casino.tables.size });
     if (path === '/api/me' && req.method === 'GET') {
       const u = await auth.who(cookie(req));
