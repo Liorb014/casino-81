@@ -1,5 +1,5 @@
 /** Kinds of faces. All are made from the same head by moving its points, so hair, beards, glasses and hats fit every one of them. Lengths are in the head's own space, where a head is about 0.2 high. */
-interface Face { /** width of the jaw, of the cheeks and of the whole head */ jaw?: number; cheek?: number; wide?: number; /** hollow (−) or full (+) cheeks, and the bone above them */ full?: number; bone?: number; /** the chin: forward, down, broad */ chin?: [number, number, number]; /** eyes and forehead up, chin down */ long?: number; /** the nose: wide, forward, down, and the bump on its bridge */ nose?: [number, number, number, number]; /** size of the eyes and the lift of their outer corner */ eye?: number; slant?: number; /** brows: up, tilted to a frown (−) or softly down (+), thick */ brow?: [number, number, number]; lips?: number; ears?: number; /** a double chin */ soft?: number }
+interface Face { /** width of the jaw, of the cheeks and of the whole head */ jaw?: number; cheek?: number; wide?: number; /** hollow (−) or full (+) cheeks, and the bone above them */ full?: number; bone?: number; /** the chin: forward, down, broad */ chin?: [number, number, number]; /** eyes and forehead up, chin down */ long?: number; /** the nose: wide, forward, down, and the bump on its bridge */ nose?: [number, number, number, number]; /** size of the eyes and the lift of their outer corner */ eye?: number; slant?: number; /** brows: up, tilted to a frown (−) or softly down (+), thick */ brow?: [number, number, number]; lips?: number; ears?: number; /** a double chin, and a dimple in the middle of it */ soft?: number; dent?: number }
 const FACES: Face[] = [
   {},
   { jaw: 0.1, cheek: 0.1, full: 0.0075, chin: [-0.002, 0.007, 0.1], nose: [-0.08, -0.003, -0.002, 0], eye: 0.05, long: -0.05, brow: [0.002, 0.05, 0], wide: 0.03 }, // round
@@ -11,6 +11,13 @@ const FACES: Face[] = [
   { eye: 0.21, nose: [-0.24, -0.005, -0.0045, -0.001], jaw: -0.11, chin: [-0.002, 0.006, -0.1], lips: 0.3, full: 0.004, brow: [0.0055, 0.14, -0.2], long: -0.02 }, // gentle
   { jaw: 0.12, bone: 0.006, full: -0.0075, chin: [0.0075, -0.005, 0.4], nose: [0.26, 0.004, 0.001, 0.0045], eye: -0.1, brow: [-0.0055, -0.26, 0.5], lips: -0.25, ears: 0.003 }, // tough
 ];
+/** What the player's choice of a chin adds to the face. */
+const CHINS: Face[] = [{}, { chin: [0.004, -0.004, -0.5], jaw: -0.09 }, { chin: [0.001, 0, 0.85], jaw: 0.06 }, { chin: [0.0135, -0.001, 0.12] }, { chin: [-0.0095, 0.002, -0.12] }, { chin: [0.003, -0.0165, -0.08] }, { chin: [0, 0.0125, 0.08] }, { chin: [0.004, -0.001, 0.4], dent: 0.0062 }, { soft: 0.0185, jaw: 0.05, chin: [-0.001, 0.003, 0.15] }];
+const made = new Map<number, Face>();
+function both(face: number, chin: number): Face {
+  const k = face * 100 + chin, old = made.get(k); if (old) return old; const a = FACES[face] ?? {}, b = CHINS[chin] ?? {}, c = a.chin ?? [0, 0, 0], d = b.chin ?? [0, 0, 0];
+  const f: Face = { ...a, jaw: (a.jaw ?? 0) + (b.jaw ?? 0), chin: [c[0] + d[0], c[1] + d[1], c[2] + d[2]], soft: Math.max(a.soft ?? 0, b.soft ?? 0), dent: b.dent }; made.set(k, f); return f;
+}
 const HY = 1.668, HZ = 0.002, HS = 1.13, { exp, abs, sign, min, max } = Math, ss = (a: number, b: number, v: number) => { const k = min(1, max(0, (v - a) / (b - a))); return k * k * (3 - 2 * k); }, g = (v: number, m: number, w: number) => exp(-(((v - m) / w) ** 2));
 const EY = 0.003, EX = 0.0315, EZ = 0.069, HAIR = 1, LIP = 4, BROW = 10;
 /** Where a point of the head goes in this face. `reg` is what it is made of. */
@@ -23,6 +30,7 @@ function move(F: Face, woman: boolean, reg: number, p: [number, number, number],
   if (F.full) { const w = g(a, 0.045, 0.026) * g(yb, -0.044, 0.03) * ss(-0.01, 0.03, z); dx += s * F.full * 0.75 * w; dz += F.full * 0.8 * w; }
   if (F.bone) { const w = g(a, 0.052, 0.017) * g(yb, -0.017, 0.014) * ss(0, 0.03, z); dx += s * F.bone * w; dz += F.bone * 0.6 * w; }
   if (F.chin) { const w = g(a, 0, 0.032) * ss(-0.07, -0.092, yb) * ss(0, 0.045, z), [f, d, b] = F.chin; dz += f * w; dy += d * w; dx += x * b * k * g(yb, -0.096, 0.02) * ss(0.02, 0.05, z) * g(a, 0, 0.03); }
+  if (F.dent) { const w = g(a, 0, 0.0052) * g(yb, -0.092, 0.0125) * ss(0.04, 0.06, z), side = g(a, 0.0125, 0.007) * g(yb, -0.093, 0.013) * ss(0.04, 0.06, z); dz += F.dent * (0.42 * side - w); }
   if (F.soft) { const w = g(a, 0, 0.045) * g(yb, -0.112, 0.022) * ss(-0.02, 0.02, z); dy -= F.soft * w; dz += F.soft * 0.35 * w; }
   if (F.long) { dy += F.long * max(0, y + 0.045) * 0.62; dy -= F.long * 0.4 * max(0, min(0.05, -0.072 - yb)); }
   if (F.nose) { const [w, f, d, b] = F.nose, n = g(a, 0, 0.02) * ss(0.072, 0.086, z) * g(y, -0.027, 0.017), br = g(a, 0, 0.012) * g(y, -0.004, 0.012) * ss(0.07, 0.085, z); dx += x * w * n; dz += f * n + b * br + f * 0.35 * br; dy -= d * n * ss(-0.046, -0.034, y); }
@@ -35,8 +43,8 @@ function move(F: Face, woman: boolean, reg: number, p: [number, number, number],
 }
 const A: [number, number, number] = [0, 0, 0], B: [number, number, number] = [0, 0, 0], C: [number, number, number] = [0, 0, 0], D: [number, number, number] = [0, 0, 0], E: [number, number, number] = [0, 0, 0];
 /** Moves the points of a head, and turns their normals to fit. `weight` tells how much of a point belongs to the head. */
-export function reface(face: number, woman: boolean, pos: Float32Array, nor: Int8Array | null, reg: ArrayLike<number>, weight: (i: number) => number) {
-  const F = FACES[face]; if (!F || !face) return; const h = 0.0006;
+export function reface(face: number, chin: number, woman: boolean, pos: Float32Array, nor: Int8Array | null, reg: ArrayLike<number>, weight: (i: number) => number) {
+  if (!face && !chin) return; const F = both(face, chin); const h = 0.0006;
   for (let i = 0; i < reg.length; i++) {
     const w = weight(i); if (w <= 0) continue; const r = reg[i]! & 127, y = pos[i * 3 + 1]!; A[0] = pos[i * 3]! / HS; A[1] = (y - HY) / HS; A[2] = (pos[i * 3 + 2]! - HZ) / HS; move(F, woman, r, A, B);
     if (nor && r !== 2 && r !== 3 && r !== 15) { // the tangents are moved too, and the normal is what stands on them

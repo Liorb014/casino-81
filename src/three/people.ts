@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FACE_FROM, LINE_END, LINE_S, LineShow, RED_FROM, grains, powderMat, type Fit, type Spot } from './line.ts';
 import { GRIP, HOLD, INSET, SmokeShow, ss, type Tray } from './smoke.ts';
 import { DrinkShow } from './drink.ts';
+import { grow, shade, type Grown } from './beard.ts';
 import { noseOf, reface } from './face.ts';
 import { DANCES, step } from './dance.ts';
 import { EMOTES, SMOKE_MS, type Emote } from '../../shared/emotes.ts';
@@ -11,7 +12,7 @@ interface Lod { v: number; t: number; pos: number; nor: number; reg: number; bi:
 interface Meta { bones: string[]; parent: number[]; rest: Record<'m' | 'f', [number, number, number][]>; scale: number; parts: Record<string, [Lod, Lod]> }
 let meta: Meta, data: ArrayBuffer, base = 0;
 
-export async function loadPeople(url = '/people.bin?v=3') {
+export async function loadPeople(url = '/people.bin?v=4') {
   const r = await fetch(url);
   if (!r.ok) throw new Error('people ' + r.status);
   data = await r.arrayBuffer();
@@ -39,34 +40,47 @@ function shape(look: Look, pos: Float32Array, bi: Uint8Array, bw: Uint8Array, re
   }
 }
 const cache = new Map<string, THREE.BufferGeometry>();
+const grown = new Map<string, Grown>(), Y0 = 1.668, Z0 = 0.002, HEAD = 1.13;
+/** The hair on a man's face, grown out of the skin of his head. */
+function facial(beard: number, stache: number, lod: 0 | 1): Grown {
+  const key = beard + '.' + stache + '.' + lod, old = grown.get(key); if (old) return old; const l = meta.parts['m_head']![0], p = new Int16Array(data, base + l.pos, l.v * 3), reg = new Uint8Array(data, base + l.reg, l.v), q = new Float32Array(l.v * 3);
+  for (let i = 0; i < l.v; i++) { q[i * 3] = (p[i * 3]! * meta.scale) / HEAD; q[i * 3 + 1] = (p[i * 3 + 1]! * meta.scale - Y0) / HEAD; q[i * 3 + 2] = (p[i * 3 + 2]! * meta.scale - Z0) / HEAD; }
+  const g = grow({ pos: q, nor: new Int8Array(data, base + l.nor, l.v * 3), idx: new Uint16Array(data, base + l.idx, l.t * 3), v: l.v, t: l.t, ok: (i) => (reg[i]! & 127) === 0 }, beard, stache, lod === 1); grown.set(key, g); return g;
+}
 function geometry(look: Look, lod: 0 | 1): THREE.BufferGeometry {
   const s = look.body ? 'f' : 'm';
   // A hat sits on short hair, whatever the style, so that nothing sticks out of it.
-  const hair = look.extra === 3 && look.hair && look.hair < 4 ? 1 : look.extra === 3 && look.hair === 5 ? 0 : look.hair;
+  const hair = look.extra !== 3 ? look.hair : [0, 1, 1, 1, 4, 0, 6, 7, 1, 1, 1, 11, 12, 1, 14, 15, 1][look.hair] ?? 1;
   const names = [`${s}_head`, `${s}_hands`, `${s}_out${look.outfit}`, ...(hair ? [`${s}_hair${hair}`] : []), ...(look.extra ? [`x${look.extra}`] : [])];
-  if (!look.body && look.stache) names.push('m_mus' + look.stache); if (!look.body && look.beard) names.push('m_brd' + look.beard);
-  const key = names.join() + lod + look.build + look.face;
+  const beard = look.body ? 0 : look.beard, stache = look.body ? 0 : look.stache, hairy = beard + stache > 0; if (beard === 8) names.push('m_braid');
+  const key = names.join() + beard + '.' + stache + lod + look.build + look.face + '.' + look.chin;
   const old = cache.get(key);
   if (old) return old;
-  const L = names.map((n) => meta.parts[n]![lod]);
-  const nv = L.reduce((a, l) => a + l.v, 0), nt = L.reduce((a, l) => a + l.t, 0);
+  const L = names.map((n) => meta.parts[n]![lod]), curly = [3, 8].includes(hair) ? 128 : 255;
+  const G = hairy ? facial(beard, stache, lod) : null, nv = L.reduce((a, l) => a + l.v, 0) + (G?.v ?? 0), nt = L.reduce((a, l) => a + l.t, 0) + (G?.t ?? 0), tone = new Uint8Array(nv * 4);
   const pos = new Float32Array(nv * 3), nor = new Int8Array(nv * 4), reg = new Float32Array(nv), bi = new Uint8Array(nv * 4), bw = new Uint8Array(nv * 4), idx = nv > 65535 ? new Uint32Array(nt * 3) : new Uint16Array(nt * 3);
   let v = 0, t = 0;
   for (const l of L) {
     const p = new Int16Array(data, base + l.pos, l.v * 3), n = new Int8Array(data, base + l.nor, l.v * 3), r = new Uint8Array(data, base + l.reg, l.v), ix = new Uint16Array(data, base + l.idx, l.t * 3);
     for (let i = 0; i < l.v * 3; i++) pos[v * 3 + i] = p[i]! * meta.scale;
-    for (let i = 0; i < l.v; i++) { nor[(v + i) * 4] = n[i * 3]!; nor[(v + i) * 4 + 1] = n[i * 3 + 1]!; nor[(v + i) * 4 + 2] = n[i * 3 + 2]!; reg[v + i] = r[i]!; }
+    for (let i = 0; i < l.v; i++) { nor[(v + i) * 4] = n[i * 3]!; nor[(v + i) * 4 + 1] = n[i * 3 + 1]!; nor[(v + i) * 4 + 2] = n[i * 3 + 2]!; reg[v + i] = r[i]!; if (r[i] === 129) tone[(v + i) * 4 + 3] = curly; }
     bi.set(new Uint8Array(data, base + l.bi, l.v * 4), v * 4);
     bw.set(new Uint8Array(data, base + l.bw, l.v * 4), v * 4);
     for (let i = 0; i < l.t * 3; i++) idx[t + i] = ix[i]! + v;
     v += l.v; t += l.t * 3;
   }
-  reface(look.face, !!look.body, pos, nor, reg, (i) => { let w = 0; for (let j = 0; j < 4; j++) if (bi[i * 4 + j] === 4) w += bw[i * 4 + j]! / 255; return w; });
+  if (G) {
+    for (let i = 0; i < v; i++) if (reg[i] === 128) tone[i * 4 + 1] = Math.round(255 * shade(beard, stache, pos[i * 3]! / HEAD, (pos[i * 3 + 1]! - Y0) / HEAD, (pos[i * 3 + 2]! - Z0) / HEAD)); // the roots darken the skin
+    for (let i = 0; i < G.v; i++) { const o = v + i; pos[o * 3] = G.pos[i * 3]! * HEAD; pos[o * 3 + 1] = G.pos[i * 3 + 1]! * HEAD + Y0; pos[o * 3 + 2] = G.pos[i * 3 + 2]! * HEAD + Z0; for (let j = 0; j < 3; j++) { nor[o * 4 + j] = G.nor[i * 3 + j]!; tone[o * 4 + j] = G.tone[i * 3 + j]!; } reg[o] = 129; const w = Math.round(255 * Math.min(1, Math.max(0, (G.low[i]! * HEAD + Y0 - 1.5) / 0.07))); bi[o * 4] = 4; bi[o * 4 + 1] = 3; bw[o * 4] = w; bw[o * 4 + 1] = 255 - w; }
+    for (let i = 0; i < G.idx.length; i++) idx[t + i] = G.idx[i]! + v; v += G.v; t += G.idx.length;
+  }
+  reface(look.face, look.chin, !!look.body, pos, nor, reg, (i) => { let w = 0; for (let j = 0; j < 4; j++) if (bi[i * 4 + j] === 4) w += bw[i * 4 + j]! / 255; return w; });
   if (look.build) shape(look, pos, bi, bw, reg);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 4, true));
   g.setAttribute('reg', new THREE.BufferAttribute(reg, 1));
+  g.setAttribute('aHair', new THREE.BufferAttribute(tone, 4, true));
   g.setAttribute('skinIndex', new THREE.BufferAttribute(bi, 4));
   g.setAttribute('skinWeight', new THREE.BufferAttribute(bw, 4, true));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
@@ -104,12 +118,20 @@ const ss1 = (k: number) => { k = Math.min(1, Math.max(0, k)); return k * k * (3 
 const dusts = new Map<number, THREE.Vector3[]>();
 /** Points on the skin between the nose and the lip, in the head's space. */
 function dustOn(look: Look) {
-  const kd = look.body + look.face * 2, old = dusts.get(kd); if (old) return old; const l = meta.parts[look.body ? 'f_head' : 'm_head']![0], p = Float32Array.from(new Int16Array(data, base + l.pos, l.v * 3), (q) => q * meta.scale), ix = new Uint16Array(data, base + l.idx, l.t * 3), h = meta.rest[look.body ? 'f' : 'm'][B_HEAD]!, k = 1, out: THREE.Vector3[] = [], tri: THREE.Triangle[] = []; reface(look.face, !!look.body, p, null, new Uint8Array(data, base + l.reg, l.v), () => 1);
+  const kd = look.body + look.face * 2 + look.chin * 100, old = dusts.get(kd); if (old) return old; const l = meta.parts[look.body ? 'f_head' : 'm_head']![0], p = Float32Array.from(new Int16Array(data, base + l.pos, l.v * 3), (q) => q * meta.scale), ix = new Uint16Array(data, base + l.idx, l.t * 3), h = meta.rest[look.body ? 'f' : 'm'][B_HEAD]!, k = 1, out: THREE.Vector3[] = [], tri: THREE.Triangle[] = []; reface(look.face, look.chin, !!look.body, p, null, new Uint8Array(data, base + l.reg, l.v), () => 1);
   const at = (i: number) => new THREE.Vector3(p[i * 3]! * k, p[i * 3 + 1]! * k, p[i * 3 + 2]! * k); for (let i = 0; i < l.t; i++) { const t = new THREE.Triangle(at(ix[i * 3]!), at(ix[i * 3 + 1]!), at(ix[i * 3 + 2]!)), z = Math.max(t.a.z, t.b.z, t.c.z), y0 = Math.min(t.a.y, t.b.y, t.c.y), y1 = Math.max(t.a.y, t.b.y, t.c.y); if (z > 0.05 && y1 > 1.60 && y0 < 1.64 && Math.min(Math.abs(t.a.x), Math.abs(t.b.x)) < 0.03) tri.push(t); }
   let s = 5; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647), ray = new THREE.Ray(), hit = new THREE.Vector3(), best = new THREE.Vector3();
   for (let i = 0; i < 70; i++) { const side = i % 5 < 3 ? 1 : -1, x = side * 0.0085 + (r() + r() - 1) * 0.0085, y = 1.6265 - r() * r() * 0.017; ray.origin.set(x, y, 1); ray.direction.set(0, 0, -1); let z = -9; for (const t of tri) if (ray.intersectTriangle(t.a, t.b, t.c, false, hit) && hit.z > z) { z = hit.z; best.copy(hit); } if (z > 0) out.push(best.clone().sub(new THREE.Vector3(h[0], h[1], h[2]))); }
   dusts.set(kd, out); return out;
 }
+/** Single hairs drawn on combed hair: light and dark lines that run down from the crown, or small curls. */
+const STRANDS = `float h1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+float n1(float x) { float i = floor(x), f = fract(x); return mix(h1(i), h1(i + 1.), f * f * (3. - 2. * f)); }
+float strands(vec3 p, float kind) {
+  if (kind < .7) { vec3 q = p * 330. + sin(p.yzx * 210.) * 1.6; float c = sin(q.x) * sin(q.y) * sin(q.z) + .5 * sin(q.x * 2.1 + 1.) * sin(q.y * 2.3) * sin(q.z * 1.9 + 2.); return 1. + c * .55 * (1. - smoothstep(.4, 1.6, fwidth(q.x) + fwidth(q.y))); }
+  float a = atan(p.x, p.z + .03) + sin(p.y * 38. + p.x * 20.) * .02, r = length(p.xz) + .02, u = a * 95. , v = a * 34., w = fwidth(p.x) + fwidth(p.z), f1 = 1. - smoothstep(.5, 1.4, w * 95. / r), f2 = 1. - smoothstep(.5, 1.4, w * 34. / r);
+  return 1. + (n1(u + p.y * 9.) - .5) * .75 * f1 + (n1(v + 7.) - .5) * .5 * f2 + (n1(a * 9. + 3.) - .5) * .18;
+}`;
 /** Red veins that grow over the white of the eye from its edge towards the iris. `n` is the direction from the middle of the eyeball. */
 const VEINS = `vec4 veins(vec3 n) {
   float th = acos(clamp(n.z, -1., 1.)), ph = atan(n.y, n.x), a = 0.;
@@ -153,7 +175,7 @@ export class Person {
     this.mat.onBeforeCompile = (s) => {
       s.uniforms['uPal'] = this.u.pal; s.uniforms['uNoHead'] = this.u.noHead; s.uniforms['uRed'] = this.u.red; s.uniforms['uJaw'] = this.u.jaw; s.uniforms['uPuck'] = this.u.puck; s.uniforms['uGrip'] = this.u.grip; s.uniforms['uFist'] = this.u.fist; s.uniforms['uHandL'] = this.u.handL;
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\nconst vec3 HC = vec3(0., 1.668, .002); const float HS = 1.13; const vec3 FING = vec3(${REST_L.x}, ${REST_L.y}, 0.), PALM = vec3(${PALM_L.x}, ${PALM_L.y}, 0.);\nattribute float reg; uniform vec3 uPal[17]; uniform float uNoHead, uJaw, uPuck, uGrip; uniform vec3 uHandL; uniform vec4 uFist; varying vec3 vPal; varying vec3 vMou; varying float vRo; varying float vSkin; varying vec4 vEye;\nconst float RO[17] = float[17](${ROUGH.map((r) => r.toFixed(2)).join()});
+        .replace('#include <common>', `#include <common>\nconst vec3 HC = vec3(0., 1.668, .002); const float HS = 1.13; const vec3 FING = vec3(${REST_L.x}, ${REST_L.y}, 0.), PALM = vec3(${PALM_L.x}, ${PALM_L.y}, 0.);\nattribute float reg; attribute vec4 aHair; uniform vec3 uPal[17]; uniform float uNoHead, uJaw, uPuck, uGrip; uniform vec3 uHandL; uniform vec4 uFist; varying vec3 vPal; varying vec4 vLoc; varying vec3 vMou; varying float vRo; varying float vSkin; varying vec4 vEye;\nconst float RO[17] = float[17](${ROUGH.map((r) => r.toFixed(2)).join()});
 // Closes the hand: the fingers roll in from the knuckles, the thumb comes over them. uFist: the left hand's three fingers and its index, then the right one's.
 void fist(vec3 at, inout vec3 v, inout vec3 n) {
  float side = at.x > 0. ? 1. : -1.; vec2 F = side > 0. ? uFist.xy : uFist.zw; if (F.x + F.y < .004 || reg > 127.5) return; vec3 p = vec3(at.x * side, at.yz) - uHandL; float al = dot(p, FING), pa = dot(p, PALM); if (al < .03 || al > .21 || abs(pa) > .06 || abs(p.z) > .09) return;
@@ -170,14 +192,15 @@ void fist(vec3 at, inout vec3 v, inout vec3 n) {
  if (uGrip > 0. && reg < 127.5 && position.x > 0.) { vec3 p = position - uHandL; float al = dot(p, FING), k = max(0., al - .074) / .034; if (k > 0. && al < .19 && abs(dot(p, PALM)) < .034 && abs(p.z) < .05) transformed.z += (p.z > .0187 * (1. + .1 * k) ? .55 : -.45) * uGrip * k; }
  // Lips drawn together and forward.
  if (uPuck > 0. && reg > 127.5) { vec3 q = (position - HC) / HS; float w = exp(-pow(q.x / .034, 2.) - pow((q.y + .0605) / .02, 2.)) * smoothstep(.02, .07, q.z) * uPuck; transformed.x -= position.x * .46 * w; transformed.y += (q.y + .0605) * HS * .3 * w; transformed.z += .0095 * w; }
- vMou = vec3(0.); if (uJaw > 0. && reg > 127.5) { vec3 q = (position - HC) / HS; float u = abs(q.x) / .0232, below = -.0605 + .0022 * min(u * u, 1.44) - q.y, lo = step(0., below), at = max(0., 1. - u * u), wide = exp(-pow(q.x / .05, 2.)) * smoothstep(-.02, .05, q.z);
-  float k = lo * mix(pow(at, .6), wide, smoothstep(.002, .034, below)) * smoothstep(-.17, -.115, q.y); vMou = vec3(lo, step(abs(below), .006) * step(u, .97) * step(.03, q.z), float(int(reg - 128. + .5) == 16)); transformed.y -= k * uJaw; transformed.z -= k * uJaw * .28; }`)
-        .replace('#include <project_vertex>', `float hd = step(127.5, reg); int ri = int(reg - hd * 128. + .5); vPal = uPal[ri]; vRo = RO[ri]; vSkin = ri == 0 ? 1. : 0.; vEye = vec4(normal, ri == 2 ? 1. : 0.);\n if (hd * uNoHead > .5) transformed = vec3(0., -9., 0.);\n#include <project_vertex>`);
+ vMou = vec3(0.); if (uJaw > 0. && reg > 127.5) { vec3 q = (position - HC) / HS; float u = abs(q.x) / .0232, below = -.0605 + .0022 * min(u * u, 1.44) - q.y, lo = step(0., below) * (1. - aHair.z), at = max(0., 1. - u * u), wide = exp(-pow(q.x / .05, 2.)) * smoothstep(-.02, .05, q.z);
+  float k = lo * mix(pow(at, .6), wide, smoothstep(.002, .034, below)) * smoothstep(-.17, -.115, q.y); vMou = vec3(lo, step(abs(below), .006) * step(u, .97) * step(.03, q.z), float(int(reg - 128. + .5) == 16)); transformed.y -= k * uJaw; transformed.z -= k * uJaw * .28; if (reg < 128.5) transformed.z -= smoothstep(1.1, .8, u) * smoothstep(.012, .007, abs(below - .002)) * step(.03, q.z) * min(uJaw * .4, .006); } // the skin behind the lips stays behind them`)
+        .replace('#include <project_vertex>', `float hd = step(127.5, reg); int ri = int(reg - hd * 128. + .5); vPal = mix(uPal[ri], uPal[1] * .5 + uPal[0] * .06, aHair.y) * (aHair.x > 0. ? aHair.x * 1.5 : 1.); vRo = aHair.x > 0. ? .82 : mix(RO[ri], .8, aHair.y); vSkin = ri == 0 ? 1. - aHair.y : 0.; vEye = vec4(normal, ri == 2 ? 1. : 0.); vLoc = vec4(position - HC, aHair.w);\n if (hd * uNoHead > .5) transformed = vec3(0., -9., 0.);\n#include <project_vertex>`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>
-varying vec3 vPal; varying float vRo; varying float vSkin; varying vec4 vEye; uniform float uRed, uJaw; varying vec3 vMou;
-${VEINS}`)
-        .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vPal; vec3 pal = vPal; if (uJaw > .001 && vMou.y > .5 && vMou.x > .01 && vMou.x < .99) { if (vMou.z < .5) discard; diffuseColor.rgb = pal = vMou.x < .27 * smoothstep(.005, .016, uJaw) ? vec3(.86, .83, .77) : mix(vec3(.045, .008, .01), vec3(.42, .09, .09), smoothstep(.6, .8, vMou.x)); } if (uRed > .5 && vEye.w > .99) { vec4 v = veins(normalize(vEye.xyz)); diffuseColor.rgb = pal = mix(pal, v.rgb, v.a); }')
+varying vec3 vPal; varying vec4 vLoc; varying float vRo; varying float vSkin; varying vec4 vEye; uniform float uRed, uJaw; varying vec3 vMou;
+${VEINS}
+${STRANDS}`)
+        .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vPal; vec3 pal = vPal; if (vLoc.w > .3) { float k = strands(vLoc.xyz, vLoc.w); diffuseColor.rgb *= k; pal *= k; } float mu = abs(vLoc.x) / .0262; if (uJaw > .001 && vMou.y > .5 && vMou.x > .01 && vMou.x < .99 && (vMou.z > .5 || (mu < .9 && vMou.x < .86 && -.0605 + .0022 * mu * mu - vLoc.y / 1.13 < .0012))) { diffuseColor.rgb = pal = vMou.x < .27 * smoothstep(.005, .016, uJaw) ? vec3(.86, .83, .77) : mix(vec3(.045, .008, .01), vec3(.42, .09, .09), smoothstep(.6, .8, vMou.x)); } if (uRed > .5 && vEye.w > .99) { vec4 v = veins(normalize(vEye.xyz)); diffuseColor.rgb = pal = mix(pal, v.rgb, v.a); }')
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vRo;')
         // Light passes a little through skin, and cloth is brighter at a grazing angle.
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n float rim = pow(1. - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.);\n totalEmissiveRadiance += pal * mix(vec3(.10), vec3(.16, .055, .035) + .10, vSkin) * (.25 + rim * 1.4);`);

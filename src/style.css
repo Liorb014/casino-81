@@ -81,6 +81,8 @@ input[type=text],input[type=password],input[type=number]{width:100%;height:50px;
 @media(max-height:520px){#panel{padding:7px;gap:6px;grid-auto-flow:row}#modes{grid-auto-flow:column;top:calc(60px + var(--st))}.btn{min-height:42px}.chip{width:44px;height:44px;font-size:13px}#modes button{width:52px;height:46px}#login form{padding:16px;gap:9px}#login h1{font-size:32px}}
 @media(max-height:520px) and (min-width:640px){#panel.wide{width:min(980px,100%);display:flex;flex-wrap:wrap;justify-content:center;align-items:center}#panel.wide .line{width:100%}#panel.wide .row{flex-wrap:nowrap}#panel.wide .row.fill{flex:1 1 260px}}
 #sheet.look{max-height:50%}
+#turner{position:absolute;inset:0;pointer-events:none;direction:ltr;z-index:3}#turner button{position:absolute;pointer-events:auto;bottom:calc(var(--up) + 26px + var(--sb));width:58px;height:58px;border-radius:50%;touch-action:none}#turner [data-t="-1"]{left:calc(18px + var(--sl))}#turner [data-t="1"]{right:calc(18px + var(--sr))}#turner svg{width:30px;height:30px}
+@media(orientation:landscape){#turner button{bottom:calc(20px + var(--sb))}#turner [data-t="1"]{right:calc(388px + var(--sr))}}
 @media(orientation:landscape){#sheet.look{left:auto;right:calc(8px + var(--sr));transform:none;top:calc(62px + var(--st));bottom:calc(8px + var(--sb));max-height:none;width:360px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 

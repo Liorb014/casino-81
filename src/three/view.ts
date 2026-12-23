@@ -51,6 +51,7 @@ export class View {
   /** Start a smooth move from the present picture to the next one. */
   blend() { this.k = 0; this.p0.copy(this.cam.position); this.q0.copy(this.cam.quaternion); this.f0 = this.cam.fov; }
   drag(dx: number, dy: number, h: number) {
+    if (this.mirror) { this.spin += dx * 0.011; return; }
     if (this.facing) { this.self = 0; this.blend(); } const s = (2.3 / h) * settings.look;
     if (this.mode === 'close') { this.pan.x = THREE.MathUtils.clamp(this.pan.x - dx * s * 0.6, -0.9, 0.9); this.pan.y = THREE.MathUtils.clamp(this.pan.y - dy * s * 0.6, -0.7, 0.7); } // the table moves along with the finger
     else if (this.mode === 'float') { this.fyaw += dx * s; this.fpitch = THREE.MathUtils.clamp(this.fpitch + dy * s, -1.45, 1.2); }
@@ -58,6 +59,7 @@ export class View {
     else { this.yaw += dx * s; this.pitch = THREE.MathUtils.clamp(this.pitch + dy * s, -1.25, 1.2); }
   }
   zoom(f: number) {
+    if (this.mirror) { if (f < 0.985) this.faceUp = true; else if (f > 1.015) this.faceUp = false; return; }
     if (this.mode === 'close') this.pan.z = THREE.MathUtils.clamp(this.pan.z * f, 0.45, 1.5);
     else if (this.mode === 'float') { const d = new THREE.Vector3(0, 0, -1).applyQuaternion(this.cam.quaternion).multiplyScalar((1 - f) * 5); this.fly.add(d); this.clampFly(); }
     else { const was = this.third; if (was || f > 1) this.orbit = THREE.MathUtils.clamp((was ? this.orbit : this.fov >= 66 ? 0.56 : 0.3) * f, 0.3, 4.6); if (!this.third && !was) this.fov = THREE.MathUtils.clamp(this.fov * f, 36, 66); if (was !== this.third) this.blend(); }
@@ -120,7 +122,11 @@ export class View {
 
   /** Behind the character, or wherever around it the finger has turned the camera to. It never goes through a wall. */
   /** In the mirror: come close to the face, while something on it is being chosen. */
-  faceUp = false; private nearFace = 0;
+  faceUp = false; private nearFace = 0; /** How far the character in the mirror is turned, by the finger or the buttons. */ spin = 0; private spun = 0; private base = 0; private turned: THREE.Object3D | null = null;
+  /** Turns the character back to the front, the short way round. */
+  front() { if (Math.cos(this.spin) < 0.4) this.spin = Math.round(this.spin / 6.28319) * 6.28319; }
+  /** Starts or ends the mirror. */
+  look(on: boolean) { if (this.turned) this.turned.rotation.y = this.base; this.turned = null; this.mirror = on; this.spin = this.spun = 0; this.faceUp = false; this.blend(); }
   private far = 0; private dancer = new THREE.Vector3(); private jolt = 0;
   /** The table the player sits at was hit. */
   shake(k: number) { this.jolt = Math.max(this.jolt, k); }
@@ -139,7 +145,7 @@ export class View {
     if (this.drift) { this.dt += dt; const a = this.dt * 0.22; this.pos.set(Math.sin(a) * 0.7, 1.75 + Math.sin(a * 0.7) * 0.12, PLAZA_Z + 5.9 - Math.cos(a * 0.6) * 0.5); this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(0, 2.05, PLAZA_Z); this.q.copy(this.want.quaternion); fov = this.cam.aspect < 1 ? 62 : 56; }
     else if (this.mirror && me) {
       // The character stands in the part of the screen that the list leaves free: all of it beside the list, or down to the waist above it.
-      const r = me.p.root, f = r.rotation.y, wide = this.pad.side > 0, lo = wide ? 0.04 : this.pad.bottom, hi = wide ? 0.04 : 64 / innerHeight, n = (this.nearFace += ((this.faceUp ? 1 : 0) - this.nearFace) * Math.min(1, dt * 5)), tall = (wide ? 1.95 : 1.0) * (1 - n) + 0.52 * n, mid = (wide ? 0.93 : 1.42) * (1 - n) + 1.665 * n, span = tall / (1 - lo - hi), d = span / 2 / Math.tan((44 * Math.PI) / 360);
+      const r = me.p.root; if (this.turned !== r) { this.turned = r; this.base = r.rotation.y; } const f = this.base; this.spun += (this.spin - this.spun) * Math.min(1, dt * 14); r.rotation.y = f + this.spun; const wide = this.pad.side > 0, lo = wide ? 0.04 : this.pad.bottom, hi = wide ? 0.04 : 64 / innerHeight, n = (this.nearFace += ((this.faceUp ? 1 : 0) - this.nearFace) * Math.min(1, dt * 5)), tall = (wide ? 1.95 : 1.0) * (1 - n) + 0.52 * n, mid = (wide ? 0.93 : 1.42) * (1 - n) + 1.665 * n, span = tall / (1 - lo - hi), d = span / 2 / Math.tan((44 * Math.PI) / 360);
       this.pos.set(r.position.x + Math.sin(f) * d, mid - ((lo - hi) * span) / 2, r.position.z + Math.cos(f) * d); this.q.setFromEuler(e.set(0, f, 0)); fov = 44; me.p.headYaw = 0; me.p.headPitch = 0;
     }
     else if (this.mode === 'close' && table && me && this.cine && me.p.line && me.p.line.t < 8.8) {

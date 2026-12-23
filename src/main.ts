@@ -2,7 +2,7 @@ import '@fontsource-variable/rubik';
 import './style.css';
 import * as THREE from 'three';
 import { BJ, GAMES, PLAZA_Z, SEATS, WINGS, aisleOf, type Game } from '../shared/layout.ts';
-import { BEARDS, BUILDS, COLORS, EXTRAS, FACES, HAIRS, HAIR_COLORS, OUTFITS, SKINS, STACHES, randomLook, type Look } from '../shared/look.ts';
+import { BEARDS, BUILDS, CHINS, COLORS, EXTRAS, FACES, HAIRS, HAIR_COLORS, OUTFITS, SKINS, STACHES, randomLook, type Look } from '../shared/look.ts';
 import { rankOf } from '../shared/cards.ts';
 import { TIERS, capOf, MAX_X } from '../shared/crash.ts';
 import { Net, api, type Pub } from './net.ts';
@@ -93,7 +93,7 @@ function showLogin(note = '') {
 }
 /** A few made-up guests, so the casino behind the sign-in form isn't empty. They exist only on this screen. */
 function demo() {
-  W.crowd.clear(); W.me = 0; W.view.drift = true; W.view.mirror = false; W.view.mode = 'float';
+  W.crowd.clear(); W.me = 0; W.view.drift = true; W.view.look(false); W.view.mode = 'float';
   const list: typeof tables = []; let id = -1; for (const g of GAMES) for (let i = 0; i < WINGS[g].minTables; i++) list.push([id--, g, i, 0, 0, 5]); W.setTables(list);
   let s = 11; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647), p = (n: number, o: Partial<Pub>) => W.crowd.upsert({ id: -100 - n, name: '', look: randomLook(r), x: 0, z: 0, ry: 0, table: 0, seat: -1, stand: -1, mode: 'eyes', away: false, ...o }, false);
   [[4, 3, 1], [4.8, 3.6, -2.2], [-4.2, -3, 0.6], [-3.6, -3.9, -0.8], [5.5, -4.6, 2], [-6, 4, 1.4]].forEach(([x, z, ry], i) => p(i, { x, z, ry })); [[-1, 1], [-1, 3], [-2, 2], [-5, 1], [-5, 3], [-7, 3], [-9, 2], [-10, 4]].forEach(([t, seat], i) => p(20 + i, { table: t, seat }));
@@ -105,11 +105,11 @@ function enter() {
 // ---- messages from the server
 net.onMessage = (m) => {
   switch (m.t) {
-    case 'hello': { if (build && m.v && m.v !== build) return location.reload(); build = m.v; const was = mine()?.info.id ?? 0; W.me = m.me.id; chips = m.me.chips; inPlay = m.me.inPlay; online = m.online; refill = m.refill; lastBal = chips + inPlay; W.crowd.clear(); W.crowd.upsert(m.me, true); if (!seenMe) { seenMe = true; if (m.me.table) seated = true; else if (fresh) { fresh = false; lookSheet(true); } else if (!resume()) walkIn(); } else if (was && was !== m.me.table) { W.view.yaw = m.me.ry; W.view.pitch = -0.05; if (W.view.mode === 'close') setMode('eyes'); }
+    case 'hello': { if (build && m.v && m.v !== build) return location.reload(); build = m.v; const was = mine()?.info.id ?? 0; W.me = m.me.id; chips = m.me.chips; inPlay = m.me.inPlay; online = m.online; refill = m.refill; lastBal = chips + inPlay; W.crowd.clear(); W.crowd.upsert(m.me, true); if (unsaved && !same(unsaved, m.me.look)) net.send({ t: 'look_as', look: unsaved }); else unsaved = null; dress(); if (!seenMe) { seenMe = true; if (m.me.table) seated = true; else if (fresh) { fresh = false; lookSheet(true); } else if (!resume()) walkIn(); } else if (was && was !== m.me.table) { W.view.yaw = m.me.ry; W.view.pitch = -0.05; if (W.view.mode === 'close') setMode('eyes'); }
       if (document.hidden) net.send({ t: 'away', s: (Date.now() - hiddenAt) / 1000 }); net.send({ t: 'mode', mode: W.view.mode }); draw(); break; }
     case 'bot': say(m.d > 0 ? tr('הבוט סיים את הסיבוב במקומך: זכית ב-{0}', money(m.d)) : m.d < 0 ? tr('הבוט סיים את הסיבוב במקומך: הפסדת {0}', money(-m.d)) : tr('הבוט סיים את הסיבוב במקומך, וההימור חזר'), m.d > 0 ? 'win' : m.d < 0 ? 'lose' : '', 5200); break;
     case 'tables': tables = m.list; if (m.online) online = m.online; W.setTables(m.list); if (seated && mine()) { seated = false; W.view.yaw = me()!.try; if (settings.toClose) setMode('close'); else W.view.pitch = lookDown(); } draw(); break;
-    case 'people': for (const p of m.add as Pub[]) { const was = W.crowd.all.get(p.id)?.pub.table; W.crowd.upsert(p, p.id === W.me); if (p.id === W.me && was !== p.table) moved(was ?? 0, p.table); if (p.id === W.me) draw(); } for (const [i, x, z, r] of m.mv) W.crowd.move(i, x, z, r); for (const i of m.gone) W.crowd.remove(i); break;
+    case 'people': for (const p of m.add as Pub[]) { const was = W.crowd.all.get(p.id)?.pub.table; W.crowd.upsert(p, p.id === W.me); if (p.id === W.me && was !== p.table) moved(was ?? 0, p.table); if (p.id === W.me) { if (unsaved && same(unsaved, p.look)) unsaved = null; if (editing) dress(); draw(); } } for (const [i, x, z, r] of m.mv) W.crowd.move(i, x, z, r); for (const i of m.gone) W.crowd.remove(i); break;
     case 'table': remember(m); W.table(m); if (mine()?.info.id === m.id) after(m); break;
     case 'me': chips = m.chips; inPlay = m.inPlay; draw(); break;
     case 'at': { const b = me(); if (b && !b.path.length) { b.p.root.position.x = b.tx = m.x; b.p.root.position.z = b.tz = m.z; if (m.ry !== undefined) { b.p.root.rotation.y = b.try = W.view.yaw = m.ry; W.view.pitch = -0.05; } else if (resuming) walkIn(); } resuming = false; break; }
@@ -371,17 +371,34 @@ const RULES: [string, string][] = en ? [
   ['מכונת מזל', `שלוש תמונות זהות בשורה האמצעית זוכות: 81 משלם פי ${SLOT_PAYS.logo}, שבע פי ${SLOT_PAYS.seven}, BAR פי ${SLOT_PAYS.bar}, פעמון פי ${SLOT_PAYS.bell}, לימון פי ${SLOT_PAYS.lemon}, דובדבן פי ${SLOT_PAYS.cherry}. שני דובדבנים מחזירים את ההימור.`],
 ];
 function rulesSheet() { sheet(tr('איך משחקים'), `<div class="rules">${RULES.map(([a, b]) => `<p><b>${a}:</b> ${b}</p>`).join('')}</div>`, () => {}); }
-const NAMES = { build: ['רגיל', 'רזה', 'חטוב', 'שמן'], beard: ['ללא', 'מלא', 'קצוץ', 'סנטר', 'מסביב לפה', 'ארוך', 'פאות לחיים', 'קו לסת', 'צמה'], stache: ['ללא', 'קלאסי', 'מסולסל', 'דק', 'עבה', 'פרסה', 'שופע', 'מחודד למעלה'], face: ['רגיל', 'עגול', 'רבוע', 'ארוך', 'מחודד', 'אף גדול', 'מלא', 'עדין', 'קשוח'], body: ['גבר', 'אישה'], hair: ['ללא', 'קצר', 'בצד', 'מתולתל', 'ארוך', 'אסוף', 'קוקו'], outfit: ['חליפה', 'וסט', 'חולצה', 'קיץ'], extra: ['ללא', 'משקפיים', 'משקפי שמש', 'כובע'] };
+const NAMES = { build: ['רגיל', 'רזה', 'חטוב', 'שמן'], beard: ['ללא', 'מלא', 'קצוץ', 'סנטר', 'מסביב לפה', 'ארוך', 'פאות לחיים', 'קו לסת', 'צמה', 'זיפים'], stache: ['ללא', 'קלאסי', 'מסולסל', 'דק', 'עבה', 'פרסה', 'שופע', 'מחודד למעלה'], face: ['רגיל', 'עגול', 'רבוע', 'ארוך', 'מחודד', 'אף גדול', 'מלא', 'עדין', 'קשוח'], body: ['גבר', 'אישה'], hair: ['ללא', 'קצר', 'בצד', 'מתולתל', 'ארוך', 'אסוף', 'קוקו', 'קארה', 'אפרו', 'מוהוק', 'קוקס למעלה', 'שתי צמות', 'ראסטות', 'קוצים', 'ארוך גלי', 'מקריח', 'מסורק לאחור'], chin: ['לפי הפנים', 'מחודד', 'רחב', 'בולט', 'נסוג', 'ארוך', 'קצר', 'עם גומה', 'כפול'], outfit: ['חליפה', 'וסט', 'חולצה', 'קיץ'], extra: ['ללא', 'משקפיים', 'משקפי שמש', 'כובע'] };
+/** The look being chosen now, and one that was saved while the connection was away. A new connection makes a new body, which has to be dressed again. */
+let editing: Look | null = null, unsaved: Look | null = null;
+const same = (a: Look, b: Look) => (Object.keys(b) as (keyof Look)[]).every((k) => a[k] === b[k]);
+const dress = () => { const b = me(), l = editing ?? unsaved; if (b && l) b.p.setLook({ ...l }); };
 function lookSheet(first: boolean) {
-  const b = me(); if (!b) return; const L: Look = { ...b.pub.look }, rows: [keyof Look, string, number][] = [['body', 'דמות', 2], ['build', 'מבנה גוף', BUILDS], ['face', 'פנים', FACES], ['skin', 'גוון עור', SKINS.length], ['hair', 'שיער', HAIRS], ['hairColor', 'צבע שיער', HAIR_COLORS.length], ['beard', 'זקן', BEARDS], ['stache', 'שפם', STACHES], ['outfit', 'בגדים', OUTFITS], ['color', 'צבע בגדים', COLORS.length], ['extra', 'תוספת', EXTRAS]];
+  const b = me(); if (!b) return; const L: Look = { ...(unsaved ?? b.pub.look) }, rows: [keyof Look, string, number][] = [['body', 'דמות', 2], ['build', 'מבנה גוף', BUILDS], ['face', 'פנים', FACES], ['chin', 'סנטר', CHINS], ['skin', 'גוון עור', SKINS.length], ['hair', 'שיער', HAIRS], ['hairColor', 'צבע שיער', HAIR_COLORS.length], ['beard', 'זקן', BEARDS], ['stache', 'שפם', STACHES], ['outfit', 'בגדים', OUTFITS], ['color', 'צבע בגדים', COLORS.length], ['extra', 'תוספת', EXTRAS]];
   const val = (k: keyof Look) => (k === 'skin' ? `<i class="sw" style="background:${SKINS[L.skin]}"></i>` : k === 'hairColor' ? `<i class="sw" style="background:${HAIR_COLORS[L.hairColor]}"></i>` : k === 'color' ? `<i class="sw" style="background:${COLORS[L.color]}"></i>` : tr(k === 'outfit' && L.outfit === 3 && L.body ? 'שמלה' : NAMES[k as 'hair'][L[k]]!)), [pv, nx] = en ? ['‹', '›'] : ['›', '‹'];
   const hide = [bottom, stick, modes, joinBtn, lineBtn, seats, social.pill];
   const s = sheet(tr(first ? 'איך תיראו בקזינו?' : 'הדמות שלי'), rows.map(([k, n]) => `<div class="pick" data-p="${k}"><span>${tr(n)}</span><button class="btn" data-k="${k}" data-d="-1" aria-label="${tr(n)}, ${tr('הקודם')}">${pv}</button><b data-v="${k}">${val(k)}</b><button class="btn" data-k="${k}" data-d="1" aria-label="${tr(n)}, ${tr('הבא')}">${nx}</button></div>`).join('') + `<div class="row stay"><button class="btn" data-rnd>🎲 ${tr('רנדומלי')}</button><button class="btn go" data-ok>${tr(first ? 'להיכנס לקזינו' : 'שמירה')}</button></div>`, (d) => {
-    if ('ok' in d) { net.send({ t: 'look_as', look: L }); closeSheet(); return; } if ('rnd' in d) { Object.assign(L, randomLook()); W.view.faceUp = false; } else { const k = d['k'] as keyof Look, n = rows.find((r) => r[0] === k)![2]; (L as any)[k] = (L[k] + Number(d['d']) + n) % n; W.view.faceUp = ['face', 'beard', 'stache', 'hair', 'hairColor', 'skin', 'extra'].includes(k); } manly(); b.p.setLook({ ...L }); s.querySelectorAll<HTMLElement>('[data-v]').forEach((x) => (x.innerHTML = val(x.dataset['v'] as keyof Look)));
-  }, () => { W.view.mirror = false; W.view.pad.side = 0; for (const x of hide) x.style.visibility = ''; W.view.blend(); const now = me(); if (now) now.p.setLook(now.pub.look); if (first) walkIn(); draw(); }, { dim: false, cls: 'look' });
+    if ('ok' in d) { unsaved = { ...L }; net.send({ t: 'look_as', look: L }); closeSheet(); return; } if ('rnd' in d) { Object.assign(L, randomLook()); W.view.faceUp = false; } else { const k = d['k'] as keyof Look, n = rows.find((r) => r[0] === k)![2]; (L as any)[k] = (L[k] + Number(d['d']) + n) % n; W.view.faceUp = ['face', 'chin', 'beard', 'stache', 'hair', 'hairColor', 'skin', 'extra'].includes(k); if (k === 'face' || k === 'chin' || k === 'beard' || k === 'stache') W.view.front(); } manly(); dress(); s.querySelectorAll<HTMLElement>('[data-v]').forEach((x) => (x.innerHTML = val(x.dataset['v'] as keyof Look)));
+  }, () => { editing = null; clearInterval(turning); turner.remove(); W.view.look(false); W.view.pad.side = 0; for (const x of hide) x.style.visibility = ''; const now = me(); if (now) now.p.setLook({ ...(unsaved ?? now.pub.look) }); if (first) walkIn(); draw(); }, { dim: false, cls: 'look', keep: true });
   function manly() { for (const k of ['beard', 'stache']) s.querySelector<HTMLElement>(`[data-p=${k}]`)!.hidden = L.body === 1; } manly();
-  for (const x of hide) x.style.visibility = 'hidden'; W.view.mirror = true; W.view.faceUp = false; W.view.blend(); W.view.pad.side = innerWidth > innerHeight ? 0.2 : 0; W.view.pad.bottom = Math.min(0.55, s.offsetHeight / innerHeight);
+  for (const x of hide) x.style.visibility = 'hidden'; editing = L; W.view.look(true); const shade = s.previousElementSibling as HTMLElement, F = new Map<number, [number, number]>(); let gap = 0; shade.style.touchAction = 'none';
+  shade.addEventListener('pointerdown', (e) => { shade.setPointerCapture(e.pointerId); F.set(e.pointerId, [e.clientX, e.clientY]); gap = 0; }); for (const e of ['pointerup', 'pointercancel'] as const) shade.addEventListener(e, (x) => { F.delete(x.pointerId); gap = 0; });
+  shade.addEventListener('pointermove', (e) => { const p = F.get(e.pointerId); if (!p) return; const dx = e.clientX - p[0]; p[0] = e.clientX; p[1] = e.clientY; if (F.size === 1) W.view.drag(dx, 0, innerHeight); else { const [a, b] = [...F.values()], d = Math.hypot(a![0] - b![0], a![1] - b![1]); if (gap && Math.abs(gap / d - 1) > 0.06) { W.view.zoom(gap / d); gap = d; } gap ||= d; } });
+  shade.addEventListener('wheel', (e) => W.view.zoom(e.deltaY > 0 ? 1.08 : 0.925), { passive: true });
+  W.view.pad.side = innerWidth > innerHeight ? 0.2 : 0; W.view.pad.bottom = Math.min(0.55, s.offsetHeight / innerHeight);
+  turner.style.setProperty('--up', s.offsetHeight + 'px'); ui.append(turner);
 }
+/** Two buttons beside the character that turn it; holding one keeps turning. */
+const turner = el<HTMLDivElement>(`<div id="turner"><button class="icon glass" data-t="-1">${I.turnL}</button><button class="icon glass" data-t="1">${I.turnR}</button></div>`); let turning = 0;
+turner.querySelectorAll<HTMLButtonElement>('button').forEach((x) => {
+  const d = Number(x.dataset['t']); x.setAttribute('aria-label', tr(d > 0 ? 'לסובב ימינה' : 'לסובב שמאלה')); const stop = () => clearInterval(turning);
+  x.addEventListener('pointerdown', () => { sound.tap(); stop(); W.view.spin += d * 0.55; const t0 = performance.now(); turning = window.setInterval(() => { if (performance.now() - t0 > 280) W.view.spin += d * 0.075; }, 30); });
+  for (const e of ['pointerup', 'pointercancel', 'pointerleave']) x.addEventListener(e, stop);
+  x.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') W.view.spin += d * 0.55; });
+});
 
 // ---- fingers, mouse and keys
 const P = new Map<number, { x: number; y: number; sx: number; sy: number; t: number }>(); let pinch = 0, held = 0;

@@ -1,8 +1,9 @@
 """Models the casino's characters from code and writes public/people.bin.
 Every part (head, hair, jacket, ...) is a signed distance field turned into a mesh, thinned, and tied to bones.
-Run: python3 tools/make_people.py   (needs numpy, scipy, scikit-image, fast-simplification)
+Run: python3 tools/make_people.py, or with ONLY='hair|brd' to make just the parts whose names match, after one full run.
+     (needs numpy, scipy, scikit-image, fast-simplification)
 """
-import json, os, struct, sys
+import json, os, pickle, re, struct, sys
 import numpy as np
 from skimage.measure import marching_cubes
 import fast_simplification as fs
@@ -84,10 +85,13 @@ def mesh(f, lo, hi, step, tris, tris_lo):
         out.append((a, g, b))
     return out
 
-PARTS = {}
+PARTS = {}; KEEP = '/tmp/people_parts.pkl'; ONLY = os.environ.get('ONLY'); MADE = pickle.load(open(KEEP, 'rb')) if ONLY else {}; COUNT = {}
 def add(name, f, lo, hi, step, tris, region, w, lod=.24, head=False):
+    k = COUNT[name] = COUNT.get(name, -1) + 1
+    if ONLY and not re.search(ONLY, name) and (name, k) in MADE: PARTS.setdefault(name, []).append(MADE[name, k]); return
     hi_, lo_ = mesh(f, lo, hi, step, tris, max(24, int(tris * lod)))
     PARTS.setdefault(name, []).append([(v, n, t, np.full(len(v), region), w(v), head) for v, n, t in (hi_, lo_)])
+    MADE[name, k] = PARTS[name][-1]
     print(f'{name:14s} region {region:2d} tris {len(hi_[2])}/{len(lo_[2])}', file=sys.stderr)
 
 # ---------- head
@@ -190,6 +194,47 @@ def hair(style, f):
             d = d - .0016 * np.sin(np.arctan2(q[:, 0], q[:, 2] + .3) * 90)
         elif style == 5:
             d = U(.012, capf(q, .010, False), sph(q, V(0, .072, -.128), .042)); a = np.arctan2(q0[:, 1] - .072, q0[:, 0]); d = d - .0014 * np.sin(np.arctan2(q[:, 0], q[:, 1] + .05) * 46)
+        elif style == 7: # bob, with a fringe
+            d = capf(q, .013, False); back = I(.02, ell(q, V(0, -.022, -.044), V(.095, .120, .072)), q[:, 2] - .022); back = S(.02, back, ell(q, V(0, -.06, .035), V(.066, .13, .078)))
+            side = U(.02, cone(q, V(.058, .070, .052), V(.084, .0, .034), .017, .020), cone(q, V(.084, .0, .034), V(.080, -.078, .042), .020, .017)); fr = I(.006, ell(q, V(0, .066, .062), V(.070, .040, .040)), .036 + .25 * q[:, 0] ** 2 * 10 - q[:, 1])
+            d = U(.02, d, back, side, fr); d = I(.01, d, -.088 - .12 * q[:, 2] - q[:, 1]); d = d - .0015 * np.sin(np.arctan2(q[:, 0], q[:, 2] + .3) * 90) - .0008 * np.sin(q0[:, 0] * 420) * (q[:, 2] > .07)
+        elif style == 8: # afro
+            b = .0030 * (np.sin(q0[:, 0] * 190) * np.sin(q0[:, 1] * 170 + 1) * np.sin(q0[:, 2] * 180 + 2)) + .0015 * np.sin(q0[:, 0] * 410 + 1) * np.sin(q0[:, 1] * 390) * np.sin(q0[:, 2] * 400)
+            d = U(.03, capf(q, .010, not f), ell(q, V(0, .062, -.022), V(.124, .112, .112)) - b); d = S(.022, d, ell(q, V(0, -.030, .105), V(.070, .094, .078))); d = S(.02, d, ell(q, V(0, -.12, .02), V(.09, .07, .13)))
+        elif style == 9: # mohawk
+            a = np.arctan2(q[:, 1] - .03, q[:, 2] + .012); ro = np.sqrt((q[:, 1] - .03) ** 2 + (q[:, 2] + .012) ** 2); R = .152 + .013 * np.abs(((a * 3.4) % 1) * 2 - 1) - .020 * np.clip((a - 2.2) / .9, 0, 1) - .030 * np.clip((.75 - a) / .5, 0, 1)
+            crest = np.maximum(np.maximum(q[:, 0] - np.clip(.021 - .22 * (ro - .085), .003, .024), ro - R), np.maximum(.42 - a, a - 3.75) * .09) * .8; crest = np.where((a < -1.2), np.maximum(np.maximum(q[:, 0] - .018, ro - .118), -q[:, 1] - .06), crest)
+            d = U(.008, capf(q, .0026), crest - .0010 * np.sin(a * 85))
+        elif style == 10: # shaved sides and a knot on top
+            top = I(.012, capf(q, .0125), np.maximum(q[:, 0] - .052, .045 - q[:, 1])); d = U(.006, capf(q, .0028), top - .0012 * np.sin(q0[:, 0] * 330)); bun = ell(q, V(0, .143, -.045), V(.034, .029, .033))
+            d = U(.010, d, bun - .0016 * np.sin(np.arctan2(q0[:, 0], q0[:, 2] + .045) * 7 + q[:, 1] * 260))
+        elif style == 11: # two braids
+            d = capf(q, .012, False); d = S(.006, d, np.maximum(np.abs(q0[:, 0]) - .0012, .03 - q[:, 1])); d = d - .0013 * np.sin(np.arctan2(q[:, 0], q[:, 1] + .05) * 46)
+            c = [V(.074, -.030, -.030)]; 
+            for i in range(1, 15): c.append(V(.078 + .010 * np.sin(i / 14 * np.pi * .9) - .004 * i / 14, -.030 - i * .0165, -.030 + .070 * min(1, i / 9)))
+            for i, m in enumerate(c): d = U(.004, d, ell(q, m + V((.0052 if i % 2 else -.0052), 0, .002), V(.0145, .0135, .0135) * (1 - .022 * i)), ell(q, m + V((-.0052 if i % 2 else .0052), -.008, -.001), V(.0135, .0125, .0125) * (1 - .022 * i)))
+            d = U(.004, d, cone(q, c[-1] + V(0, -.012, 0), c[-1] + V(0, -.040, .002), .009, .003))
+        elif style == 12: # dreadlocks
+            d = capf(q, .012, not f)
+            for i in range(11):
+                a = np.pi * (.30 + .70 * i / 10); s0 = V(np.sin(a) * .076, .030 + .012 * (i % 3), -.014 + np.cos(a) * .080); m = s0 * V(1.14, 1, 1.14) + V(0, -.062, -.002); L = .125 + .030 * ((i * 7) % 4) / 3
+                e = m + V(.004 * ((i % 3) - 1), -L * .72, .004 * ((i * 5) % 3 - 1)); d = U(.004, d, cone(q, s0, m, .0125, .0118), cone(q, m, e, .0118, .0082))
+            for i, (x, z) in enumerate([(.018, .048), (.045, .030), (.020, .012), (.048, -.012), (.018, -.030), (.044, -.052), (.016, -.072)]):
+                h = V(x, .122 - x * .35 - max(0, abs(z) - .03) * .35, z); m = V(min(x * .8 + .062, .094), .052 - .010 * (i % 2), z * .92 - .016); d = U(.004, d, cone(q, h, m, .0115, .0112), cone(q, m, m + V(.004, -.075 - .018 * (i % 3), -.004), .0112, .0080))
+            y2 = q0[:, 1] * 330; d = d - .0011 * np.sin(y2 + np.sin(q0[:, 0] * 90) * 2)
+        elif style == 13: # spikes
+            d = capf(q, .008)
+            for p in sp[(sp[:, 1] > .062)][::2]:
+                n = (p - V(0, .0, -.02)) / V(.082, .096, .1); n = n / np.linalg.norm(n); n = n + V(0, .35, .12); n /= np.linalg.norm(n); d = U(.006, d, cone(q0, p * V(.93, .97, .93), p + n * .046, .0170, .0012))
+        elif style == 14: # long and wavy
+            w = q.copy(); k = np.clip((.05 - q[:, 1]) / .08, 0, 1); w[:, 0] += .0075 * np.sin(q[:, 1] * 62) * k; w[:, 2] += .0055 * np.sin(q[:, 1] * 62 + 1.6) * k
+            d = capf(q, .016, False); back = I(.02, ell(w, V(0, -.075, -.055), V(.104, .200, .068)), w[:, 2] - .010); back = S(.02, back, ell(w, V(0, -.06, .03), V(.068, .13, .075)))
+            side = U(.02, cone(w, V(.054, .078, .055), V(.088, .0, .028), .019, .023), cone(w, V(.088, .0, .028), V(.090, -.13, .026), .023, .022), cone(w, V(.090, -.13, .026), V(.078, -.215, .038), .022, .007))
+            d = U(.025, d, back, side); d = S(.008, d, cone(q0, V(.020, .134, .10), V(.018, .146, -.04), .008)); d = d - .0020 * np.sin(np.arctan2(w[:, 0], w[:, 2] + .3) * 64)
+        elif style == 15: # bald on top
+            d = I(.010, capf(q, .0058), q[:, 1] - .026 + .10 * np.minimum(0, q[:, 2] + .03) + 1.1 * np.maximum(0, q[:, 2] + .012));  d = d - .0013 * np.sin(np.arctan2(q0[:, 0], q0[:, 2] + .014) * 70)
+        elif style == 16: # combed back
+            top = ell(q, V(0, .092, .004), V(.066, .040, .086)); nape = ell(q, V(0, -.036, -.066), V(.056, .036, .021)); d = U(.03, capf(q, .010), top); d = U(.02, d, nape); d = d - .0019 * np.sin(q0[:, 0] * 250) * np.clip((q[:, 1] + .02) * 14, 0, 1)
         else:
             d = capf(q, .010, False); d = d - .0014 * np.sin(np.arctan2(q[:, 0], q[:, 1] + .05) * 46)
             tail = U(.02, sph(q, V(0, .05, -.118), .022), cone(q, V(0, .045, -.13), V(0, -.03, -.165), .024, .030), cone(q, V(0, -.03, -.165), V(0, -.13, -.150), .030, .022), cone(q, V(0, -.13, -.15), V(0, -.215, -.12), .022, .004))
@@ -197,64 +242,11 @@ def hair(style, f):
         return d * HS
     return g
 
-def moustache(P):
-    q = mir(H(P)); q0 = H(P); x = q[:, 0]; u = np.clip(x / .033, 0, 1.3)
-    c = -.0503 - .0135 * u ** 2.2; h = .0066 * np.clip(1 - .72 * u ** 2.5, .05, 1) - .0016 * np.exp(-(x / .0035) ** 2)
-    m = np.maximum(np.maximum(np.abs(q[:, 1] - c) - h, x - .033), .03 - q[:, 2])
-    return on_face(0, q, m * .9, .0058 + .0007 * np.sin(q0[:, 0] * 900 + q[:, 1] * 500 * np.sign(q0[:, 0])))
-def beard(P):
-    q = mir(H(P)); q0 = H(P); x, y, z = q.T
-    top = np.interp(z, [-.02, .01, .035, .06, .080, .092, .11], [.022, .008, -.030, -.050, -.0585, -.0725, -.0735])
-    m = np.maximum(np.maximum(y - top, -.012 - z), -.128 - y); chin = np.clip((-.058 - y) / .05, 0, 1); edge = np.clip((top - y) / .014, 0, 1)
-    th = (.0028 + .0042 * edge + .0085 * chin * edge) + .0009 * np.sin(np.arctan2(q0[:, 0], z + .02) * 95 + y * 60)
-    return on_face(0, q, m * .8, th)
-
-def full(q, y0=None): # the outline of a full beard, and how far each point is from its upper edge
-    x, y, z = q.T; top = np.interp(z, [-.02, .01, .035, .06, .080, .092, .11], [.022, .008, -.030, -.050, -.0585, -.0725, -.0735])
-    return np.maximum(np.maximum(y - top, -.012 - z), -.128 - y), top
-def ridges(P, a=95, b=60, h=.0009): q0 = H(P); return h * np.sin(np.arctan2(q0[:, 0], q0[:, 2] + .02) * a + np.abs(q0[:, 1]) * b)
-def mus(style):
-    def g(P):
-        q = mir(H(P)); q0 = H(P); x, y, z = q.T; front = .03 - z; hairs = .0007 * np.sin(q0[:, 0] * 900 + y * 500 * np.sign(q0[:, 0]))
-        if style == 1: return moustache(P)
-        if style == 2: # handlebar: full in the middle, the ends curl up
-            u = np.clip(x / .030, 0, 1.3); d = on_face(0, q, np.maximum(np.maximum(np.abs(y + .0503 + .0075 * u ** 2) - .0062 * np.clip(1 - .45 * u ** 2, .2, 1), x - .030), front) * .9, .0058 + hairs) / HS
-            return U(.004, d, cone(q, V(.022, -.0555, .0935), V(.039, -.0600, .0850), .0048, .0036), cone(q, V(.039, -.0600, .0850), V(.050, -.0530, .0790), .0036, .0026), cone(q, V(.050, -.0530, .0790), V(.0515, -.0430, .0785), .0026, .0018), cone(q, V(.0515, -.0430, .0785), V(.0455, -.0400, .0800), .0018, .0012)) * HS
-        if style == 3: # pencil
-            u = np.clip(x / .026, 0, 1.3); return on_face(0, q, np.maximum(np.maximum(np.abs(y + .0520 + .0035 * u ** 1.5) - .0019 * np.clip(1.1 - .7 * u ** 2, .1, 1), np.maximum(x - .026, .0016 - x)), front) * .9, .0030)
-        if style == 4: # thick and straight
-            u = np.clip(x / .031, 0, 1.3); return on_face(0, q, np.maximum(np.maximum(np.abs(y + .0505 + .0055 * u ** 2) - .0082 * np.clip(1 - .3 * u ** 3, .2, 1), x - .031), front) * .9, .0078 + hairs * 1.3)
-        if style == 5: # horseshoe: down both sides of the mouth
-            u = np.clip(x / .034, 0, 1.3); a = np.maximum(np.maximum(np.abs(y + .0500 + .006 * u ** 2) - .0058, x - .0345), front); b = np.maximum(np.maximum(np.abs(x - .0300) - .0058, y + .050), -.112 - y)
-            return on_face(0, q, np.maximum(U(.004, a, b), front) * .9, .0060 + hairs)
-        if style == 6: # walrus: hangs over the mouth
-            u = np.clip(x / .038, 0, 1.3); return on_face(0, q, np.maximum(np.maximum(np.abs(y + .0555 + .0125 * u ** 2) - .0118 * np.clip(1 - .5 * u ** 2.5, .1, 1), x - .038), front) * .8, .0112 - .004 * u ** 2 + hairs * 1.8)
-        return U(.003, cone(q, V(.003, -.0505, .0960), V(.022, -.0535, .0935), .0036, .0036), cone(q, V(.022, -.0535, .0935), V(.044, -.0520, .0830), .0034, .0024), cone(q, V(.044, -.0520, .0830), V(.0585, -.0330, .0790), .0024, .0016), cone(q, V(.0585, -.0330, .0790), V(.0600, -.0080, .0800), .0016, .0008)) * HS # thin, waxed upwards
-    return g
-def brd(style):
-    def g(P):
-        q = mir(H(P)); x, y, z = q.T; m, top = full(q); chin = np.clip((-.058 - y) / .05, 0, 1); edge = np.clip((top - y) / .014, 0, 1); front = .035 - z
-        if style == 1: return beard(P)
-        if style == 2: # trimmed close, with a clean line
-            t2 = np.interp(z, [-.02, .01, .035, .06, .080, .092, .11], [.022, -.006, -.043, -.060, -.0665, -.0740, -.0750]); return on_face(0, q, np.maximum(m, y - t2) * .8, .0026 + .0012 * chin + ridges(P, 95, 60, .0004))
-        if style == 3: # chin only, to a point
-            w = np.interp(y, [-.135, -.115, -.085, -.076, -.070], [.008, .020, .022, .010, .005]); d = on_face(0, q, np.maximum(np.maximum(x - w, np.maximum(y + .0705, -.122 - y)), front) * .8, .0055 + .006 * chin + ridges(P)) / HS
-            return U(.012, d, cone(q, V(0, -.105, .076), V(0, -.142, .080), .0125, .003)) * HS
-        if style == 4: # round the mouth
-            a = np.maximum(np.maximum(np.abs(x - .0300) - .0056, y + .048), -.100 - y); b = np.maximum(np.maximum(x - .0350, y + .0760), -.124 - y); c = np.maximum(x - .0045, np.maximum(y + .0700, -.080 - y))
-            return on_face(0, q, np.maximum(U(.006, a, b, c), front) * .8, .0048 + .0045 * chin * np.clip((-.076 - y) / .01, 0, 1) + ridges(P, 95, 60, .0006))
-        if style == 5: # long
-            d = beard(P) / HS; r = q * V(1, 1, 1.35); l = U(.03, cone(r, V(0, -.095, .058 * 1.35), V(0, -.165, .066 * 1.35), .047, .040), cone(r, V(0, -.165, .066 * 1.35), V(0, -.245, .070 * 1.35), .040, .007))
-            return (U(.02, d, l) - .0016 * np.sin(np.arctan2(H(P)[:, 0], .10 + y * .2) * 44 + np.sin(y * 70) * .8) * np.clip((-.08 - y) / .04, 0, 1)) * HS
-        if style == 6: # whiskers on the cheeks, the chin bare
-            return on_face(0, q, np.maximum(m, np.maximum(.0315 - x, z - .083)) * .8, .0045 + .0060 * edge + ridges(P))
-        if style == 7: # a line along the jaw
-            low = np.interp(z, [-.02, .01, .035, .06, .080, .11], [.022, -.034, -.066, -.082, -.0905, -.0940]); return on_face(0, q, np.maximum(m, y - low) * .8, .0040 + ridges(P, 95, 60, .0004))
-        d = beard(P) / HS; q0 = H(P); s = [sph(q0, V((.0055 if i % 2 else -.0055), -.128 - i * .0155, .074 + i * .0012), .0150 - i * .0011) for i in range(6)] # a braid
-        s2 = [sph(q0, V((-.0050 if i % 2 else .0050), -.134 - i * .0155, .078 + i * .0012), .0125 - i * .0010) for i in range(6)]
-        return U(.012, d, U(.003, *s, *s2, cone(q0, V(0, -.215, .082), V(0, -.244, .083), .0085, .0095), cone(q0, V(0, -.244, .083), V(0, -.262, .083), .0095, .002))) * HS
-    return g
-def bead(P): q = H(P); r = np.sqrt(q[:, 0] ** 2 + (q[:, 2] - .0815) ** 2); return np.maximum(r - .0125, np.abs(q[:, 1] + .2165) - .0050) * HS
+def braid(P): # the braid of a beard: grown hair leads into it
+    q = H(P); s = [ell(q, V((.0052 if i % 2 else -.0052), -.124 - i * .0125, .0765 + i * .0010), V(.0118, .0108, .0100) * (1 - .055 * i)) for i in range(8)]; s2 = [ell(q, V((-.0048 if i % 2 else .0048), -.130 - i * .0125, .0740 + i * .0010), V(.0108, .0098, .0095) * (1 - .055 * i)) for i in range(8)]
+    d = U(.002, *s, *s2, cone(q, V(0, -.224, .083), V(0, -.246, .0835), .0060, .0072), cone(q, V(0, -.246, .0835), V(0, -.262, .0835), .0072, .0012))
+    return (d - .0008 * np.sin(q[:, 1] * 560 + np.abs(q[:, 0]) * 420) - .0004 * np.sin(np.arctan2(q[:, 0], q[:, 2] - .08) * 14)) * HS
+def bead(P): q = H(P); r = np.sqrt(q[:, 0] ** 2 + (q[:, 2] - .0830) ** 2); return np.maximum(r - .0088, np.abs(q[:, 1] + .2255) - .0042) * HS
 
 # ---------- body
 def torso(P, f):
@@ -303,13 +295,11 @@ for f in (0, 1):
     add(f'{s}_head', mouthline(f), [-.05, 1.58, .05], [.05, 1.62, .125], .0007, 120, MOUTH, lambda P: one(P, 'head'), .4, True)
     add(f'{s}_head', brows(f), [-.08, 1.66, .03], [.08, 1.73, .125], .0011, 260, BROW, lambda P: one(P, 'head'), .3, True)
     if not f:
-        for st in range(1, 8): add(f'm_mus{st}', mus(st), [-.078, 1.525, .05], [.078, 1.675, .145], .0011 if st in (2, 3, 7) else .0012, 900 if st in (2, 5, 7) else 700, HAIR, lambda P: one(P, 'head'), .3, True)
-        for st in range(1, 9): add(f'm_brd{st}', brd(st), [-.105, {5: 1.36, 8: 1.35, 3: 1.49}.get(st, 1.505), -.03], [.105, 1.705, .145], .0020, 2300 if st in (5, 8) else 1700 if st in (1, 6) else 1200, HAIR, (lambda P: one(P, 'head')) if st in (3, 5, 8) else headw(J), .25, True)
-        add('m_brd8', bead, [-.03, 1.39, .06], [.03, 1.46, .13], .0014, 160, METAL, lambda P: one(P, 'head'), .4, True)
+        add('m_braid', braid, [-.03, 1.36, .05], [.03, 1.55, .13], .0013, 1500, HAIR, lambda P: one(P, 'head'), .3, True); add('m_braid', bead, [-.02, 1.40, .07], [.02, 1.43, .12], .0012, 140, METAL, lambda P: one(P, 'head'), .4, True)
     hi, lo = list(eyes('_e', J)); PARTS.pop('_e', None); PARTS[f'{s}_head'].append([hi, lo])
-    for st in range(1, 7):
-        lo_y = {4: 1.38, 6: 1.38, 3: 1.50}.get(st, 1.56)
-        add(f'{s}_hair{st}', hair(st, f), [-.15, lo_y, -.24], [.15, 1.87, .15], .0036, 1700 if st in (3, 4) else 1100, HAIR, lambda P: one(P, 'head'), .25, True)
+    for st in range(1, 17):
+        lo_y = {4: 1.38, 6: 1.38, 3: 1.50, 7: 1.54, 11: 1.32, 12: 1.38, 14: 1.36}.get(st, 1.56)
+        add(f'{s}_hair{st}', hair(st, f), [-.165, lo_y, -.24], [.165, 1.93 if st in (8, 9, 10, 13) else 1.87, .15], .0036, 2600 if st in (11, 12, 13) else 1700 if st in (3, 4, 7, 8, 14) else 1100, HAIR, lambda P: one(P, 'head'), .25, True)
     HW = lambda P: seg_weights(P, J, ['armL', 'foreL', 'handL', 'armR', 'foreR', 'handR'], f, 9)
     for sd in (1, -1):
         c = ORG * V(sd, 1, 1); add(f'{s}_hands', hand(sd), c - V(.09, .19, .06) - V(max(0, -sd) * .1, 0, 0), c + V(.09, .05, .09) + V(max(0, sd) * .1, 0, 0), .0027, 1100, SKIN, HW, .16)
@@ -403,6 +393,8 @@ def hat(P):
     cr = S(.02, cr, ell(q, V(0, .172, 0), V(.022, .026, .09))); return U(.008, brim, cr) * HS
 add('x3', hat, [-.2, 1.71, -.22], [.2, 1.87, .22], .0042, 1300, HAT, hd, .3, True)
 add('x3', lambda P: (lambda q: np.maximum(np.sqrt((q[:, 0] / .98) ** 2 + ((q[:, 2] + .006) / 1.12) ** 2) - .1015, np.maximum(.075 - q[:, 1], q[:, 1] - .094)) * HS)(H(P)), [-.2, 1.71, -.2], [.2, 1.80, .2], .004, 300, TIE, hd, .3, True)
+
+pickle.dump(MADE, open(KEEP, 'wb'))
 
 # ---------- pack: positions as 16 bit, normals and weights as 8 bit
 blob = bytearray(); meta = {'bones': ORDER, 'parent': PARENT, 'rest': {('f' if f else 'm'): [bones(f)[n].round(5).tolist() for n in ORDER] for f in (0, 1)}, 'scale': 2.2 / 32767, 'parts': {}}
