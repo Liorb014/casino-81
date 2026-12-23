@@ -97,7 +97,7 @@ export function comb(cap: Shell, skin: Shell & { ok: (i: number) => boolean }, s
           if (free) { d = unit(add(d, [0, -1, 0], (c.drop ?? 0.35) * 0.5)); p = add(p, d, left * 0.7); } else n = normal(t, p);
           pts.push(p); nn.push(n); sv.push(h.idx[t * 3]!);
         }
-        if (pts.some((v) => v[2] > 0.04 && abs(v[0]) < 0.055 && v[1] < (style === 7 || style === 22 ? 0.026 : style === 20 ? 0.03 : 0.036) && v[1] > -0.13)) continue; // nothing hangs over the eyes
+        if (pts.some((v) => v[2] > 0.04 && abs(v[0]) < 0.055 && v[1] < (style === 7 || style === 22 ? 0.026 : style === 20 ? 0.03 : style === 21 ? 0.058 : 0.036) && v[1] > -0.13)) continue; // nothing hangs over the eyes
         const o = P.length / 3, tone = (c.tone ?? 1) * (0.7 + 0.3 * layer) * (0.9 + 0.2 * r()), seed = floor(r() * 256), sink = own || c.h === 1 ? 0 : 0.0016, deep = far ? 0.003 : 0;
         for (let k = 0; k <= seg; k++) {
           const u = k / seg, A = pts[max(0, k - 1)]!, B = pts[min(seg, k + 1)]!, dir = unit(add(B, A, -1)), m = nn[k]!, up = c.coil ? 0 : -sink * (1 - ss(0, 0.3, u)) + rise * len * u * (1 - 0.35 * u) + layer * 0.0016 + deep * 0.5; let sx = c.coil ? unit(add(d, dir, -dot(d, dir))) : cross(dir, m); sx = unit(sx); if (c.coil && dot(cross(sx, dir), m) < 0) sx = [-sx[0], -sx[1], -sx[2]];
