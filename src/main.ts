@@ -110,7 +110,7 @@ function enter() {
 // ---- messages from the server
 net.onMessage = (m) => {
   switch (m.t) {
-    case 'hello': { if (build && m.v && m.v !== build) return location.reload(); build = m.v; const was = mine()?.info.id ?? 0; W.me = m.me.id; chips = m.me.chips; inPlay = m.me.inPlay; online = m.online; refill = m.refill; lastBal = chips + inPlay; W.crowd.clear(); W.crowd.upsert(m.me, true); if (unsaved && !same(unsaved, m.me.look)) net.send({ t: 'look_as', look: unsaved }); else unsaved = null; dress(); if (!seenMe) { seenMe = true; if (m.me.table) seated = true; else if (fresh) { fresh = false; lookSheet(true); } else if (!resume()) walkIn(); } else if (was && was !== m.me.table) { W.view.yaw = m.me.ry; W.view.pitch = -0.05; if (W.view.mode === 'close') setMode('eyes'); }
+    case 'hello': { if (build && m.v && m.v !== build) return location.reload(); build = m.v; const was = mine()?.info.id ?? 0; W.me = m.me.id; chips = m.me.chips; inPlay = m.me.inPlay; online = m.online; refill = m.refill; lastBal = chips + inPlay; W.crowd.clear(); W.crowd.upsert(m.me, true); if (unsaved && !same(unsaved, m.me.look)) net.send({ t: 'look_as', look: unsaved }); else unsaved = null; dress(); if (!seenMe) { seenMe = true; if (m.me.table) seated = true; else if (fresh) { fresh = false; lookSheet(true); } else if (!resume()) walkIn(); } else if (was && was !== m.me.table) { hideResult(); W.view.yaw = m.me.ry; W.view.pitch = -0.05; if (W.view.mode === 'close') setMode('eyes'); }
       if (document.hidden) net.send({ t: 'away', s: (Date.now() - hiddenAt) / 1000 }); net.send({ t: 'mode', mode: W.view.mode }); draw(); break; }
     case 'bot': say(m.d > 0 ? tr('הבוט סיים את הסיבוב במקומך: זכית ב-{0}', money(m.d)) : m.d < 0 ? tr('הבוט סיים את הסיבוב במקומך: הפסדת {0}', money(-m.d)) : tr('הבוט סיים את הסיבוב במקומך, וההימור חזר'), m.d > 0 ? 'win' : m.d < 0 ? 'lose' : '', 5200); break;
     case 'tables': tables = m.list; if (m.online) online = m.online; W.setTables(m.list); if (seated && mine()) { seated = false; W.view.yaw = me()!.try; if (settings.toClose) setMode('close'); else W.view.pitch = lookDown(); } draw(); break;
@@ -136,7 +136,10 @@ function offline(other = false) {
   const s = other ? 'other' : 'off', o = el(`<div id="offline"><div class="glass">${s === 'other' ? `<b>${tr('המשתמש הזה פתוח עכשיו במכשיר אחר')}</b><button class="btn go">${tr('לשחק כאן')}</button>` : `<b>${tr('מתחבר מחדש…')}</b><span class="small">${mine() ? tr('הכיסא שלך נשמר') : tr('עוד רגע חוזרים לקזינו')}</span><button class="btn go" hidden>${tr('לנסות עכשיו')}</button>`}</div></div>`), b = o.querySelector('button')!; let n = 0;
   b.addEventListener('click', () => { if (!other && ++n > 1) return location.reload(); if (other) o.remove(); net.start(); }); if (!other) setTimeout(() => (b.hidden = false), 5000); ui.append(o);
 };
+/** The message about a round belongs to its table, so it goes when the player leaves it. */
+const hideResult = () => { clearTimeout(lostT); lostBox.hidden = true; };
 function moved(was: number, now: number) {
+  hideResult();
   if (now) { closeSheet(); const b = me()!; setTimeout(() => { if (mine()?.info.id === now && W.view.mode === 'eyes') { W.view.yaw = b.try; if (settings.toClose) setMode('close'); else { W.view.pitch = lookDown(); W.view.blend(); } } }, Math.min(2900, b.path.length ? 2700 : 0)); } else if (was) { if (W.view.mode === 'close') setMode('eyes'); W.view.pitch = -0.03; }
   draw();
 }
