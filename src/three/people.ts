@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FACE_FROM, LINE_END, LINE_S, LineShow, RED_FROM, grains, powderMat, type Fit, type Spot } from './line.ts';
 import { GRIP, HOLD, INSET, SmokeShow, ss, type Tray } from './smoke.ts';
 import { DrinkShow } from './drink.ts';
+import { noseOf, reface } from './face.ts';
 import { DANCES, step } from './dance.ts';
 import { EMOTES, SMOKE_MS, type Emote } from '../../shared/emotes.ts';
 import { COLORS, HAIR_COLORS, SKINS, type Look } from '../../shared/look.ts';
@@ -10,7 +11,7 @@ interface Lod { v: number; t: number; pos: number; nor: number; reg: number; bi:
 interface Meta { bones: string[]; parent: number[]; rest: Record<'m' | 'f', [number, number, number][]>; scale: number; parts: Record<string, [Lod, Lod]> }
 let meta: Meta, data: ArrayBuffer, base = 0;
 
-export async function loadPeople(url = '/people.bin?v=2') {
+export async function loadPeople(url = '/people.bin?v=3') {
   const r = await fetch(url);
   if (!r.ok) throw new Error('people ' + r.status);
   data = await r.arrayBuffer();
@@ -43,8 +44,8 @@ function geometry(look: Look, lod: 0 | 1): THREE.BufferGeometry {
   // A hat sits on short hair, whatever the style, so that nothing sticks out of it.
   const hair = look.extra === 3 && look.hair && look.hair < 4 ? 1 : look.extra === 3 && look.hair === 5 ? 0 : look.hair;
   const names = [`${s}_head`, `${s}_hands`, `${s}_out${look.outfit}`, ...(hair ? [`${s}_hair${hair}`] : []), ...(look.extra ? [`x${look.extra}`] : [])];
-  if (!look.body && look.beard & 1) names.push('m_moustache'); if (!look.body && look.beard & 2) names.push('m_beard');
-  const key = names.join() + lod + look.build;
+  if (!look.body && look.stache) names.push('m_mus' + look.stache); if (!look.body && look.beard) names.push('m_brd' + look.beard);
+  const key = names.join() + lod + look.build + look.face;
   const old = cache.get(key);
   if (old) return old;
   const L = names.map((n) => meta.parts[n]![lod]);
@@ -60,6 +61,7 @@ function geometry(look: Look, lod: 0 | 1): THREE.BufferGeometry {
     for (let i = 0; i < l.t * 3; i++) idx[t + i] = ix[i]! + v;
     v += l.v; t += l.t * 3;
   }
+  reface(look.face, !!look.body, pos, nor, reg, (i) => { let w = 0; for (let j = 0; j < 4; j++) if (bi[i * 4 + j] === 4) w += bw[i * 4 + j]! / 255; return w; });
   if (look.build) shape(look, pos, bi, bw, reg);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -102,11 +104,11 @@ const ss1 = (k: number) => { k = Math.min(1, Math.max(0, k)); return k * k * (3 
 const dusts = new Map<number, THREE.Vector3[]>();
 /** Points on the skin between the nose and the lip, in the head's space. */
 function dustOn(look: Look) {
-  const old = dusts.get(look.body); if (old) return old; const l = meta.parts[look.body ? 'f_head' : 'm_head']![0], p = new Int16Array(data, base + l.pos, l.v * 3), ix = new Uint16Array(data, base + l.idx, l.t * 3), h = meta.rest[look.body ? 'f' : 'm'][B_HEAD]!, k = meta.scale, out: THREE.Vector3[] = [], tri: THREE.Triangle[] = [];
+  const kd = look.body + look.face * 2, old = dusts.get(kd); if (old) return old; const l = meta.parts[look.body ? 'f_head' : 'm_head']![0], p = Float32Array.from(new Int16Array(data, base + l.pos, l.v * 3), (q) => q * meta.scale), ix = new Uint16Array(data, base + l.idx, l.t * 3), h = meta.rest[look.body ? 'f' : 'm'][B_HEAD]!, k = 1, out: THREE.Vector3[] = [], tri: THREE.Triangle[] = []; reface(look.face, !!look.body, p, null, new Uint8Array(data, base + l.reg, l.v), () => 1);
   const at = (i: number) => new THREE.Vector3(p[i * 3]! * k, p[i * 3 + 1]! * k, p[i * 3 + 2]! * k); for (let i = 0; i < l.t; i++) { const t = new THREE.Triangle(at(ix[i * 3]!), at(ix[i * 3 + 1]!), at(ix[i * 3 + 2]!)), z = Math.max(t.a.z, t.b.z, t.c.z), y0 = Math.min(t.a.y, t.b.y, t.c.y), y1 = Math.max(t.a.y, t.b.y, t.c.y); if (z > 0.05 && y1 > 1.60 && y0 < 1.64 && Math.min(Math.abs(t.a.x), Math.abs(t.b.x)) < 0.03) tri.push(t); }
   let s = 5; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647), ray = new THREE.Ray(), hit = new THREE.Vector3(), best = new THREE.Vector3();
   for (let i = 0; i < 70; i++) { const side = i % 5 < 3 ? 1 : -1, x = side * 0.0085 + (r() + r() - 1) * 0.0085, y = 1.6265 - r() * r() * 0.017; ray.origin.set(x, y, 1); ray.direction.set(0, 0, -1); let z = -9; for (const t of tri) if (ray.intersectTriangle(t.a, t.b, t.c, false, hit) && hit.z > z) { z = hit.z; best.copy(hit); } if (z > 0) out.push(best.clone().sub(new THREE.Vector3(h[0], h[1], h[2]))); }
-  dusts.set(look.body, out); return out;
+  dusts.set(kd, out); return out;
 }
 /** Red veins that grow over the white of the eye from its edge towards the iris. `n` is the direction from the middle of the eyeball. */
 const VEINS = `vec4 veins(vec3 n) {
@@ -266,12 +268,12 @@ ${VEINS}`)
   emote(e: Emote, beat: (n: number) => void = () => {}) { if (e === 'cheer') return this.cheer(); this.em = e; this.emT = 0; this.emN = 0; this.onEm = beat; }
   private inRoot(x: number, y: number, z: number, out: THREE.Vector3) { const h = this.bones[B_HEAD]!; h.updateWorldMatrix(true, false); return this.root.worldToLocal(out.set(x, y, z).applyMatrix4(h.matrixWorld)); }
   /** The nostrils, in the character's own space. */
-  nose(out: THREE.Vector3) { this.root.updateWorldMatrix(true, false); this.bones[B_HEAD]!.updateWorldMatrix(true, false); return this.root.worldToLocal(out.set(0, 0.052, 0.122).applyMatrix4(this.bones[B_HEAD]!.matrixWorld)); }
+  nose(out: THREE.Vector3) { this.root.updateWorldMatrix(true, false); this.bones[B_HEAD]!.updateWorldMatrix(true, false); return this.root.worldToLocal(out.set(0, 0.052 + noseOf(this.look.face)[0], 0.122 + noseOf(this.look.face)[1]).applyMatrix4(this.bones[B_HEAD]!.matrixWorld)); }
   /** How far to move the hips back, bend the back and bend the neck so that the nostrils reach a point. */
   private fit(to: THREE.Vector3, face: number): Fit {
     const r = meta.rest[this.look.body ? 'f' : 'm'], sit = this.pose === 'sit', y0 = sit ? this.sit.seat + 0.105 : 0.95, o = (a: number, b: number) => [r[a]![1] - r[b]![1], r[a]![2] - r[b]![2]] as const;
     const S = o(B_SPINE, B_HIPS), C = o(B_CHEST, B_SPINE), K = o(B_NECK, B_CHEST), H = o(B_HEAD, B_NECK), rot = (v: readonly [number, number], a: number) => [v[0] * Math.cos(a) - v[1] * Math.sin(a), v[0] * Math.sin(a) + v[1] * Math.cos(a)] as const;
-    const cost = (s: number, l: number, n: number) => { let y = y0 + S[0], z = S[1] - s; for (const [v, a] of [[C, l * 0.6], [K, l], [H, l + n * 0.45], [[0.052, 0.122] as const, l + n]] as const) { const q = rot(v, a); y += q[0]; z += q[1]; } return (y - to.y) ** 2 + (z - to.z) ** 2 + 0.004 * (l + n - face) ** 2 + 0.02 * s * s; };
+    const cost = (s: number, l: number, n: number) => { let y = y0 + S[0], z = S[1] - s; for (const [v, a] of [[C, l * 0.6], [K, l], [H, l + n * 0.45], [[0.052 + noseOf(this.look.face)[0], 0.122 + noseOf(this.look.face)[1]] as const, l + n]] as const) { const q = rot(v, a); y += q[0]; z += q[1]; } return (y - to.y) ** 2 + (z - to.z) ** 2 + 0.004 * (l + n - face) ** 2 + 0.02 * s * s; };
     let b: [number, number, number] = [0.05, 0.8, 0.2], c = cost(...b); for (let d = 0.2; d > 0.002; d *= 0.72) for (let k = 0; k < 3; k++) for (const [i, e] of [[0, 0.4], [1, 1], [2, 1]] as const) for (const g of [-1, 1]) { const q = [...b] as [number, number, number]; q[i] += g * d * e; if (q[0] < 0 || q[0] > 0.24 || q[1] > 1.35 || q[2] < -0.5 || q[2] > 0.75) continue; const v = cost(...q); if (v < c) { c = v; b = q; } }
     return { slide: b[0], lean: b[1], neck: b[2] };
   }

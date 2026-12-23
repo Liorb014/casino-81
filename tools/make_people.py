@@ -209,6 +209,53 @@ def beard(P):
     th = (.0028 + .0042 * edge + .0085 * chin * edge) + .0009 * np.sin(np.arctan2(q0[:, 0], z + .02) * 95 + y * 60)
     return on_face(0, q, m * .8, th)
 
+def full(q, y0=None): # the outline of a full beard, and how far each point is from its upper edge
+    x, y, z = q.T; top = np.interp(z, [-.02, .01, .035, .06, .080, .092, .11], [.022, .008, -.030, -.050, -.0585, -.0725, -.0735])
+    return np.maximum(np.maximum(y - top, -.012 - z), -.128 - y), top
+def ridges(P, a=95, b=60, h=.0009): q0 = H(P); return h * np.sin(np.arctan2(q0[:, 0], q0[:, 2] + .02) * a + np.abs(q0[:, 1]) * b)
+def mus(style):
+    def g(P):
+        q = mir(H(P)); q0 = H(P); x, y, z = q.T; front = .03 - z; hairs = .0007 * np.sin(q0[:, 0] * 900 + y * 500 * np.sign(q0[:, 0]))
+        if style == 1: return moustache(P)
+        if style == 2: # handlebar: full in the middle, the ends curl up
+            u = np.clip(x / .030, 0, 1.3); d = on_face(0, q, np.maximum(np.maximum(np.abs(y + .0503 + .0075 * u ** 2) - .0062 * np.clip(1 - .45 * u ** 2, .2, 1), x - .030), front) * .9, .0058 + hairs) / HS
+            return U(.004, d, cone(q, V(.022, -.0555, .0935), V(.039, -.0600, .0850), .0048, .0036), cone(q, V(.039, -.0600, .0850), V(.050, -.0530, .0790), .0036, .0026), cone(q, V(.050, -.0530, .0790), V(.0515, -.0430, .0785), .0026, .0018), cone(q, V(.0515, -.0430, .0785), V(.0455, -.0400, .0800), .0018, .0012)) * HS
+        if style == 3: # pencil
+            u = np.clip(x / .026, 0, 1.3); return on_face(0, q, np.maximum(np.maximum(np.abs(y + .0520 + .0035 * u ** 1.5) - .0019 * np.clip(1.1 - .7 * u ** 2, .1, 1), np.maximum(x - .026, .0016 - x)), front) * .9, .0030)
+        if style == 4: # thick and straight
+            u = np.clip(x / .031, 0, 1.3); return on_face(0, q, np.maximum(np.maximum(np.abs(y + .0505 + .0055 * u ** 2) - .0082 * np.clip(1 - .3 * u ** 3, .2, 1), x - .031), front) * .9, .0078 + hairs * 1.3)
+        if style == 5: # horseshoe: down both sides of the mouth
+            u = np.clip(x / .034, 0, 1.3); a = np.maximum(np.maximum(np.abs(y + .0500 + .006 * u ** 2) - .0058, x - .0345), front); b = np.maximum(np.maximum(np.abs(x - .0300) - .0058, y + .050), -.112 - y)
+            return on_face(0, q, np.maximum(U(.004, a, b), front) * .9, .0060 + hairs)
+        if style == 6: # walrus: hangs over the mouth
+            u = np.clip(x / .038, 0, 1.3); return on_face(0, q, np.maximum(np.maximum(np.abs(y + .0555 + .0125 * u ** 2) - .0118 * np.clip(1 - .5 * u ** 2.5, .1, 1), x - .038), front) * .8, .0112 - .004 * u ** 2 + hairs * 1.8)
+        return U(.003, cone(q, V(.003, -.0505, .0960), V(.022, -.0535, .0935), .0036, .0036), cone(q, V(.022, -.0535, .0935), V(.044, -.0520, .0830), .0034, .0024), cone(q, V(.044, -.0520, .0830), V(.0585, -.0330, .0790), .0024, .0016), cone(q, V(.0585, -.0330, .0790), V(.0600, -.0080, .0800), .0016, .0008)) * HS # thin, waxed upwards
+    return g
+def brd(style):
+    def g(P):
+        q = mir(H(P)); x, y, z = q.T; m, top = full(q); chin = np.clip((-.058 - y) / .05, 0, 1); edge = np.clip((top - y) / .014, 0, 1); front = .035 - z
+        if style == 1: return beard(P)
+        if style == 2: # trimmed close, with a clean line
+            t2 = np.interp(z, [-.02, .01, .035, .06, .080, .092, .11], [.022, -.006, -.043, -.060, -.0665, -.0740, -.0750]); return on_face(0, q, np.maximum(m, y - t2) * .8, .0026 + .0012 * chin + ridges(P, 95, 60, .0004))
+        if style == 3: # chin only, to a point
+            w = np.interp(y, [-.135, -.115, -.085, -.076, -.070], [.008, .020, .022, .010, .005]); d = on_face(0, q, np.maximum(np.maximum(x - w, np.maximum(y + .0705, -.122 - y)), front) * .8, .0055 + .006 * chin + ridges(P)) / HS
+            return U(.012, d, cone(q, V(0, -.105, .076), V(0, -.142, .080), .0125, .003)) * HS
+        if style == 4: # round the mouth
+            a = np.maximum(np.maximum(np.abs(x - .0300) - .0056, y + .048), -.100 - y); b = np.maximum(np.maximum(x - .0350, y + .0760), -.124 - y); c = np.maximum(x - .0045, np.maximum(y + .0700, -.080 - y))
+            return on_face(0, q, np.maximum(U(.006, a, b, c), front) * .8, .0048 + .0045 * chin * np.clip((-.076 - y) / .01, 0, 1) + ridges(P, 95, 60, .0006))
+        if style == 5: # long
+            d = beard(P) / HS; r = q * V(1, 1, 1.35); l = U(.03, cone(r, V(0, -.095, .058 * 1.35), V(0, -.165, .066 * 1.35), .047, .040), cone(r, V(0, -.165, .066 * 1.35), V(0, -.245, .070 * 1.35), .040, .007))
+            return (U(.02, d, l) - .0016 * np.sin(np.arctan2(H(P)[:, 0], .10 + y * .2) * 44 + np.sin(y * 70) * .8) * np.clip((-.08 - y) / .04, 0, 1)) * HS
+        if style == 6: # whiskers on the cheeks, the chin bare
+            return on_face(0, q, np.maximum(m, np.maximum(.0315 - x, z - .083)) * .8, .0045 + .0060 * edge + ridges(P))
+        if style == 7: # a line along the jaw
+            low = np.interp(z, [-.02, .01, .035, .06, .080, .11], [.022, -.034, -.066, -.082, -.0905, -.0940]); return on_face(0, q, np.maximum(m, y - low) * .8, .0040 + ridges(P, 95, 60, .0004))
+        d = beard(P) / HS; q0 = H(P); s = [sph(q0, V((.0055 if i % 2 else -.0055), -.128 - i * .0155, .074 + i * .0012), .0150 - i * .0011) for i in range(6)] # a braid
+        s2 = [sph(q0, V((-.0050 if i % 2 else .0050), -.134 - i * .0155, .078 + i * .0012), .0125 - i * .0010) for i in range(6)]
+        return U(.012, d, U(.003, *s, *s2, cone(q0, V(0, -.215, .082), V(0, -.244, .083), .0085, .0095), cone(q0, V(0, -.244, .083), V(0, -.262, .083), .0095, .002))) * HS
+    return g
+def bead(P): q = H(P); r = np.sqrt(q[:, 0] ** 2 + (q[:, 2] - .0815) ** 2); return np.maximum(r - .0125, np.abs(q[:, 1] + .2165) - .0050) * HS
+
 # ---------- body
 def torso(P, f):
     q = mir(P)
@@ -256,8 +303,9 @@ for f in (0, 1):
     add(f'{s}_head', mouthline(f), [-.05, 1.58, .05], [.05, 1.62, .125], .0007, 120, MOUTH, lambda P: one(P, 'head'), .4, True)
     add(f'{s}_head', brows(f), [-.08, 1.66, .03], [.08, 1.73, .125], .0011, 260, BROW, lambda P: one(P, 'head'), .3, True)
     if not f:
-        add('m_moustache', moustache, [-.045, 1.585, .06], [.045, 1.625, .14], .0010, 700, HAIR, lambda P: one(P, 'head'), .3, True)
-        add('m_beard', beard, [-.105, 1.505, -.03], [.105, 1.705, .14], .0020, 1700, HAIR, headw(J), .25, True)
+        for st in range(1, 8): add(f'm_mus{st}', mus(st), [-.078, 1.525, .05], [.078, 1.675, .145], .0011 if st in (2, 3, 7) else .0012, 900 if st in (2, 5, 7) else 700, HAIR, lambda P: one(P, 'head'), .3, True)
+        for st in range(1, 9): add(f'm_brd{st}', brd(st), [-.105, {5: 1.36, 8: 1.35, 3: 1.49}.get(st, 1.505), -.03], [.105, 1.705, .145], .0020, 2300 if st in (5, 8) else 1700 if st in (1, 6) else 1200, HAIR, (lambda P: one(P, 'head')) if st in (3, 5, 8) else headw(J), .25, True)
+        add('m_brd8', bead, [-.03, 1.39, .06], [.03, 1.46, .13], .0014, 160, METAL, lambda P: one(P, 'head'), .4, True)
     hi, lo = list(eyes('_e', J)); PARTS.pop('_e', None); PARTS[f'{s}_head'].append([hi, lo])
     for st in range(1, 7):
         lo_y = {4: 1.38, 6: 1.38, 3: 1.50}.get(st, 1.56)

@@ -2,7 +2,7 @@ import '@fontsource-variable/rubik';
 import './style.css';
 import * as THREE from 'three';
 import { BJ, GAMES, PLAZA_Z, SEATS, WINGS, aisleOf, type Game } from '../shared/layout.ts';
-import { BEARDS, BUILDS, COLORS, EXTRAS, HAIRS, HAIR_COLORS, OUTFITS, SKINS, randomLook, type Look } from '../shared/look.ts';
+import { BEARDS, BUILDS, COLORS, EXTRAS, FACES, HAIRS, HAIR_COLORS, OUTFITS, SKINS, STACHES, randomLook, type Look } from '../shared/look.ts';
 import { rankOf } from '../shared/cards.ts';
 import { TIERS, capOf, MAX_X } from '../shared/crash.ts';
 import { Net, api, type Pub } from './net.ts';
@@ -371,16 +371,16 @@ const RULES: [string, string][] = en ? [
   ['מכונת מזל', `שלוש תמונות זהות בשורה האמצעית זוכות: 81 משלם פי ${SLOT_PAYS.logo}, שבע פי ${SLOT_PAYS.seven}, BAR פי ${SLOT_PAYS.bar}, פעמון פי ${SLOT_PAYS.bell}, לימון פי ${SLOT_PAYS.lemon}, דובדבן פי ${SLOT_PAYS.cherry}. שני דובדבנים מחזירים את ההימור.`],
 ];
 function rulesSheet() { sheet(tr('איך משחקים'), `<div class="rules">${RULES.map(([a, b]) => `<p><b>${a}:</b> ${b}</p>`).join('')}</div>`, () => {}); }
-const NAMES = { build: ['רגיל', 'רזה', 'חטוב', 'שמן'], beard: ['ללא', 'שפם', 'זקן', 'זקן ושפם'], body: ['גבר', 'אישה'], hair: ['ללא', 'קצר', 'בצד', 'מתולתל', 'ארוך', 'אסוף', 'קוקו'], outfit: ['חליפה', 'וסט', 'חולצה', 'קיץ'], extra: ['ללא', 'משקפיים', 'משקפי שמש', 'כובע'] };
+const NAMES = { build: ['רגיל', 'רזה', 'חטוב', 'שמן'], beard: ['ללא', 'מלא', 'קצוץ', 'סנטר', 'מסביב לפה', 'ארוך', 'פאות לחיים', 'קו לסת', 'צמה'], stache: ['ללא', 'קלאסי', 'מסולסל', 'דק', 'עבה', 'פרסה', 'שופע', 'מחודד למעלה'], face: ['רגיל', 'עגול', 'רבוע', 'ארוך', 'מחודד', 'אף גדול', 'מלא', 'עדין', 'קשוח'], body: ['גבר', 'אישה'], hair: ['ללא', 'קצר', 'בצד', 'מתולתל', 'ארוך', 'אסוף', 'קוקו'], outfit: ['חליפה', 'וסט', 'חולצה', 'קיץ'], extra: ['ללא', 'משקפיים', 'משקפי שמש', 'כובע'] };
 function lookSheet(first: boolean) {
-  const b = me(); if (!b) return; const L: Look = { ...b.pub.look }, rows: [keyof Look, string, number][] = [['body', 'דמות', 2], ['build', 'מבנה גוף', BUILDS], ['skin', 'גוון עור', SKINS.length], ['hair', 'שיער', HAIRS], ['hairColor', 'צבע שיער', HAIR_COLORS.length], ['beard', 'זקן ושפם', BEARDS], ['outfit', 'בגדים', OUTFITS], ['color', 'צבע בגדים', COLORS.length], ['extra', 'תוספת', EXTRAS]];
+  const b = me(); if (!b) return; const L: Look = { ...b.pub.look }, rows: [keyof Look, string, number][] = [['body', 'דמות', 2], ['build', 'מבנה גוף', BUILDS], ['face', 'פנים', FACES], ['skin', 'גוון עור', SKINS.length], ['hair', 'שיער', HAIRS], ['hairColor', 'צבע שיער', HAIR_COLORS.length], ['beard', 'זקן', BEARDS], ['stache', 'שפם', STACHES], ['outfit', 'בגדים', OUTFITS], ['color', 'צבע בגדים', COLORS.length], ['extra', 'תוספת', EXTRAS]];
   const val = (k: keyof Look) => (k === 'skin' ? `<i class="sw" style="background:${SKINS[L.skin]}"></i>` : k === 'hairColor' ? `<i class="sw" style="background:${HAIR_COLORS[L.hairColor]}"></i>` : k === 'color' ? `<i class="sw" style="background:${COLORS[L.color]}"></i>` : tr(k === 'outfit' && L.outfit === 3 && L.body ? 'שמלה' : NAMES[k as 'hair'][L[k]]!)), [pv, nx] = en ? ['‹', '›'] : ['›', '‹'];
   const hide = [bottom, stick, modes, joinBtn, lineBtn, seats, social.pill];
   const s = sheet(tr(first ? 'איך תיראו בקזינו?' : 'הדמות שלי'), rows.map(([k, n]) => `<div class="pick" data-p="${k}"><span>${tr(n)}</span><button class="btn" data-k="${k}" data-d="-1" aria-label="${tr(n)}, ${tr('הקודם')}">${pv}</button><b data-v="${k}">${val(k)}</b><button class="btn" data-k="${k}" data-d="1" aria-label="${tr(n)}, ${tr('הבא')}">${nx}</button></div>`).join('') + `<div class="row stay"><button class="btn" data-rnd>🎲 ${tr('רנדומלי')}</button><button class="btn go" data-ok>${tr(first ? 'להיכנס לקזינו' : 'שמירה')}</button></div>`, (d) => {
-    if ('ok' in d) { net.send({ t: 'look_as', look: L }); closeSheet(); return; } if ('rnd' in d) Object.assign(L, randomLook()); else { const k = d['k'] as keyof Look, n = rows.find((r) => r[0] === k)![2]; (L as any)[k] = (L[k] + Number(d['d']) + n) % n; } manly(); b.p.setLook({ ...L }); s.querySelectorAll<HTMLElement>('[data-v]').forEach((x) => (x.innerHTML = val(x.dataset['v'] as keyof Look)));
+    if ('ok' in d) { net.send({ t: 'look_as', look: L }); closeSheet(); return; } if ('rnd' in d) { Object.assign(L, randomLook()); W.view.faceUp = false; } else { const k = d['k'] as keyof Look, n = rows.find((r) => r[0] === k)![2]; (L as any)[k] = (L[k] + Number(d['d']) + n) % n; W.view.faceUp = ['face', 'beard', 'stache', 'hair', 'hairColor', 'skin', 'extra'].includes(k); } manly(); b.p.setLook({ ...L }); s.querySelectorAll<HTMLElement>('[data-v]').forEach((x) => (x.innerHTML = val(x.dataset['v'] as keyof Look)));
   }, () => { W.view.mirror = false; W.view.pad.side = 0; for (const x of hide) x.style.visibility = ''; W.view.blend(); const now = me(); if (now) now.p.setLook(now.pub.look); if (first) walkIn(); draw(); }, { dim: false, cls: 'look' });
-  function manly() { s.querySelector<HTMLElement>('[data-p=beard]')!.hidden = L.body === 1; } manly();
-  for (const x of hide) x.style.visibility = 'hidden'; W.view.mirror = true; W.view.blend(); W.view.pad.side = innerWidth > innerHeight ? 0.2 : 0; W.view.pad.bottom = Math.min(0.55, s.offsetHeight / innerHeight);
+  function manly() { for (const k of ['beard', 'stache']) s.querySelector<HTMLElement>(`[data-p=${k}]`)!.hidden = L.body === 1; } manly();
+  for (const x of hide) x.style.visibility = 'hidden'; W.view.mirror = true; W.view.faceUp = false; W.view.blend(); W.view.pad.side = innerWidth > innerHeight ? 0.2 : 0; W.view.pad.bottom = Math.min(0.55, s.offsetHeight / innerHeight);
 }
 
 // ---- fingers, mouse and keys

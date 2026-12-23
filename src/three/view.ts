@@ -119,6 +119,8 @@ export class View {
   }
 
   /** Behind the character, or wherever around it the finger has turned the camera to. It never goes through a wall. */
+  /** In the mirror: come close to the face, while something on it is being chosen. */
+  faceUp = false; private nearFace = 0;
   private far = 0; private dancer = new THREE.Vector3(); private jolt = 0;
   /** The table the player sits at was hit. */
   shake(k: number) { this.jolt = Math.max(this.jolt, k); }
@@ -137,7 +139,7 @@ export class View {
     if (this.drift) { this.dt += dt; const a = this.dt * 0.22; this.pos.set(Math.sin(a) * 0.7, 1.75 + Math.sin(a * 0.7) * 0.12, PLAZA_Z + 5.9 - Math.cos(a * 0.6) * 0.5); this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(0, 2.05, PLAZA_Z); this.q.copy(this.want.quaternion); fov = this.cam.aspect < 1 ? 62 : 56; }
     else if (this.mirror && me) {
       // The character stands in the part of the screen that the list leaves free: all of it beside the list, or down to the waist above it.
-      const r = me.p.root, f = r.rotation.y, wide = this.pad.side > 0, lo = wide ? 0.04 : this.pad.bottom, hi = wide ? 0.04 : 64 / innerHeight, tall = wide ? 1.95 : 1.0, mid = wide ? 0.93 : 1.42, span = tall / (1 - lo - hi), d = span / 2 / Math.tan((44 * Math.PI) / 360);
+      const r = me.p.root, f = r.rotation.y, wide = this.pad.side > 0, lo = wide ? 0.04 : this.pad.bottom, hi = wide ? 0.04 : 64 / innerHeight, n = (this.nearFace += ((this.faceUp ? 1 : 0) - this.nearFace) * Math.min(1, dt * 5)), tall = (wide ? 1.95 : 1.0) * (1 - n) + 0.52 * n, mid = (wide ? 0.93 : 1.42) * (1 - n) + 1.665 * n, span = tall / (1 - lo - hi), d = span / 2 / Math.tan((44 * Math.PI) / 360);
       this.pos.set(r.position.x + Math.sin(f) * d, mid - ((lo - hi) * span) / 2, r.position.z + Math.cos(f) * d); this.q.setFromEuler(e.set(0, f, 0)); fov = 44; me.p.headYaw = 0; me.p.headPitch = 0;
     }
     else if (this.mode === 'close' && table && me && this.cine && me.p.line && me.p.line.t < 8.8) {

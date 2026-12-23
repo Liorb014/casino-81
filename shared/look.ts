@@ -1,7 +1,8 @@
 /** How a character looks. Every field is a number into a list, so nothing free-form goes to other players. */
-export interface Look { body: 0 | 1; skin: number; hair: number; hairColor: number; outfit: number; color: number; extra: number; beard: number; build: number }
+export interface Look { body: 0 | 1; skin: number; hair: number; hairColor: number; outfit: number; color: number; extra: number; beard: number; stache: number; face: number; build: number }
 
-export const SKINS = ['#efc0a0', '#e2a983', '#cf9068', '#ad6f47', '#7f4b2d', '#51301e'];
+/** New tones go at the end, since saved looks hold the number. Going round the list, the light ones come just before the first. */
+export const SKINS = ['#efc0a0', '#e2a983', '#cf9068', '#ad6f47', '#7f4b2d', '#51301e', '#fbe4d8', '#f8d9cb', '#f6cdbc', '#f5d6b6', '#efcdaa', '#f2c2a8'];
 export const HAIR_COLORS = ['#17120f', '#3a2418', '#6b4226', '#b98a4a', '#8d2f1b', '#b9b9bd', '#e7d9b5'];
 export const COLORS = ['#1d2433', '#7c1430', '#0f4c3a', '#1e3f78', '#5a2a78', '#c58b1b', '#d8d3c8', '#2b2b2e', '#b5305f', '#0f7486'];
 /** Hair: 0 none, 1 short, 2 side part, 3 curly, 4 long, 5 bun, 6 ponytail. */
@@ -10,20 +11,25 @@ export const HAIRS = 7;
 export const OUTFITS = 4;
 /** Extra: 0 none, 1 glasses, 2 sunglasses, 3 hat. */
 export const EXTRAS = 4;
-/** Beard, on a man: 0 none, 1 moustache, 2 beard, 3 both. */
-export const BEARDS = 4;
+/** On a man. Beard: 0 none, 1 full, 2 trimmed, 3 chin, 4 round the mouth, 5 long, 6 whiskers, 7 along the jaw, 8 braided. Moustache: 0 none, 1 classic, 2 handlebar, 3 thin, 4 thick, 5 horseshoe, 6 walrus, 7 waxed up. */
+export const BEARDS = 9, STACHES = 8;
+/** Face: 0 regular, 1 round, 2 square, 3 long, 4 pointed, 5 big nose, 6 full, 7 gentle, 8 tough. */
+export const FACES = 9;
 /** Build: 0 regular, 1 thin, 2 muscular, 3 fat. */
 export const BUILDS = 4;
 
 const pick = (v: unknown, n: number) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) < n ? (v as number) : 0);
 export function cleanLook(v: any): Look {
+  // Looks saved when there was one list for both: 1 was a moustache, 2 a beard and 3 both.
+  if (v && v.stache === undefined) { const old = pick(v.beard, 4); v = { ...v, stache: old & 1, beard: old >> 1 }; }
   return {
     body: pick(v?.body, 2) as 0 | 1, skin: pick(v?.skin, SKINS.length), hair: pick(v?.hair, HAIRS),
-    hairColor: pick(v?.hairColor, HAIR_COLORS.length), outfit: pick(v?.outfit, OUTFITS), color: pick(v?.color, COLORS.length), extra: pick(v?.extra, EXTRAS), beard: pick(v?.beard, BEARDS), build: pick(v?.build, BUILDS),
+    hairColor: pick(v?.hairColor, HAIR_COLORS.length), outfit: pick(v?.outfit, OUTFITS), color: pick(v?.color, COLORS.length), extra: pick(v?.extra, EXTRAS), beard: pick(v?.beard, BEARDS), stache: pick(v?.stache, STACHES), face: pick(v?.face, FACES), build: pick(v?.build, BUILDS),
   };
 }
 export function randomLook(r: () => number = Math.random): Look {
   const body = (r() < 0.5 ? 0 : 1) as 0 | 1;
   const f = (n: number) => Math.floor(r() * n);
-  return { body, skin: f(SKINS.length), hair: body ? 3 + f(4) : 1 + f(3), hairColor: f(5), outfit: f(OUTFITS), color: f(COLORS.length), extra: r() < 0.25 ? 1 + f(3) : 0, beard: !body && r() < 0.55 ? 1 + f(3) : 0, build: f(BUILDS) };
+  const hairy = !body && r() < 0.6, chin = hairy ? f(BEARDS) : 0, lip = hairy ? (chin && r() < 0.4 ? 0 : chin ? f(STACHES) : 1 + f(STACHES - 1)) : 0;
+  return { body, skin: f(SKINS.length), hair: body ? 3 + f(4) : 1 + f(3), hairColor: f(5), outfit: f(OUTFITS), color: f(COLORS.length), extra: r() < 0.25 ? 1 + f(3) : 0, beard: chin, stache: lip, face: r() < 0.25 ? 0 : f(FACES), build: f(BUILDS) };
 }

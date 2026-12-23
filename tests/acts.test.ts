@@ -40,7 +40,7 @@ describe('the lobby', () => {
 });
 describe('looks', () => {
   it('has beards and builds, and keeps looks saved before them', () => {
-    expect(cleanLook({ body: 0, skin: 2, hair: 1, hairColor: 1, outfit: 0, color: 3, extra: 0 })).toMatchObject({ skin: 2, beard: 0, build: 0 }); expect(cleanLook({ beard: 3, build: 3 })).toMatchObject({ beard: 3, build: 3 }); expect(cleanLook({ beard: 9, build: -1 })).toMatchObject({ beard: 0, build: 0 });
-    const all = Array.from({ length: 400 }, () => randomLook()); expect(new Set(all.map((l) => l.build)).size).toBe(4); expect(new Set(all.filter((l) => !l.body).map((l) => l.beard)).size).toBe(4); expect(all.some((l) => l.body && l.beard)).toBe(false);
+    expect(cleanLook({ body: 0, skin: 2, hair: 1, hairColor: 1, outfit: 0, color: 3, extra: 0 })).toMatchObject({ skin: 2, beard: 0, stache: 0, face: 0, build: 0 }); for (const [old, beard, stache] of [[1, 0, 1], [2, 1, 0], [3, 1, 1]]) expect(cleanLook({ beard: old, build: 3 })).toMatchObject({ beard, stache, build: 3 }); expect(cleanLook({ beard: 8, stache: 7, face: 8, skin: 11 })).toMatchObject({ beard: 8, stache: 7, face: 8, skin: 11 }); expect(cleanLook({ beard: 9, stache: 8, face: 9, build: -1 })).toMatchObject({ beard: 0, stache: 0, face: 0, build: 0 });
+    const all = Array.from({ length: 2000 }, () => randomLook()); expect(new Set(all.map((l) => l.build)).size).toBe(4); expect(new Set(all.map((l) => l.beard)).size).toBe(9); expect(new Set(all.map((l) => l.stache)).size).toBe(8); expect(new Set(all.map((l) => l.face)).size).toBe(9); expect(all.some((l) => l.body && (l.beard || l.stache))).toBe(false);
   });
 });
