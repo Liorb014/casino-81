@@ -89,8 +89,12 @@ function showLogin(note = '') {
       localStorage.setItem('name', r.user.name); fresh = up; enter();
     } catch (x) { err.textContent = why((x as Error).message in WHY ? (x as Error).message : 'server'); send.disabled = false; }
   });
-  ui.prepend(login); demo();
+  ui.prepend(login); demo(); here();
 }
+/** The sign-in page tells the server now and then that it is open, with a random id only, so that visitors can be counted. */
+const visit = Math.random().toString(36).slice(2, 12) + Date.now().toString(36); let visiting = false;
+function here(gone = false) { if (gone && !visiting) return; if (!gone && (signedIn || document.hidden || !login)) return; visiting = !gone; fetch('/api/here', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: visit, gone }), keepalive: true }).catch(() => {}); }
+setInterval(() => here(), 30_000);
 /** A few made-up guests, so the casino behind the sign-in form isn't empty. They exist only on this screen. */
 function demo() {
   W.crowd.clear(); W.me = 0; W.view.drift = true; W.view.look(false); W.view.mode = 'float';
@@ -99,7 +103,7 @@ function demo() {
   [[4, 3, 1], [4.8, 3.6, -2.2], [-4.2, -3, 0.6], [-3.6, -3.9, -0.8], [5.5, -4.6, 2], [-6, 4, 1.4]].forEach(([x, z, ry], i) => p(i, { x, z, ry })); [[-1, 1], [-1, 3], [-2, 2], [-5, 1], [-5, 3], [-7, 3], [-9, 2], [-10, 4]].forEach(([t, seat], i) => p(20 + i, { table: t, seat }));
 }
 function enter() {
-  login?.remove(); login = null; signedIn = true; seenMe = false; W.crowd.clear(); W.view.drift = false; W.view.mode = 'eyes'; W.view.yaw = Math.PI; W.view.pitch = -0.02; W.view.intro = 0; W.view.blend(); besideKey = ''; joinBtn.hidden = true; ui.replaceChildren(joinBtn, stick, updown, bottom, lineBtn, seats, top, modes, social.pill, toast, lostBox); net.start();
+  login?.remove(); login = null; signedIn = true; here(true); seenMe = false; W.crowd.clear(); W.view.drift = false; W.view.mode = 'eyes'; W.view.yaw = Math.PI; W.view.pitch = -0.02; W.view.intro = 0; W.view.blend(); besideKey = ''; joinBtn.hidden = true; ui.replaceChildren(joinBtn, stick, updown, bottom, lineBtn, seats, top, modes, social.pill, toast, lostBox); net.start();
 }
 
 // ---- messages from the server

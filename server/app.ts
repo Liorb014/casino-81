@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Stats } from './stats.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative, sep } from 'node:path';
@@ -44,7 +45,9 @@ export function createApp({ store, dist, rng, tickMs = 60 }: AppOptions) {
   const setCookie = (req: IncomingMessage, token: string, age: number | null) =>
     `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}${age === null ? '' : `; Max-Age=${age}`}`;
 
+  const stats = new Stats(casino);
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
+    if (path === '/api/stats') { const a = stats.answer(req.method, req.headers.authorization); res.writeHead(a.status, a.headers); res.end(a.body); return; }
     if (path === '/api/health') return json(res, 200, { ok: true, online: casino.online(), tables: casino.tables.size });
     if (path === '/api/me' && req.method === 'GET') {
       const u = await auth.who(cookie(req));
@@ -61,6 +64,7 @@ export function createApp({ store, dist, rng, tickMs = 60 }: AppOptions) {
       // Without "remember me" the cookie goes when the browser closes, and the session ends within a day.
       return json(res, 200, { user: { name: s.user.name } }, { 'set-cookie': setCookie(req, s.token, s.remember ? REMEMBER_MS / 1000 : null) });
     }
+    if (path === '/api/here') return json(res, stats.visitor(b.id, b.gone === true) ? 200 : 400, {});
     if (path === '/api/logout') {
       const u = await auth.who(cookie(req));
       if (u && b.everywhere) await auth.logoutAll(u.id); else await auth.logout(cookie(req));
@@ -129,12 +133,13 @@ export function createApp({ store, dist, rng, tickMs = 60 }: AppOptions) {
     }).catch((e) => { console.error('[ws]', e); socket.destroy(); });
   });
   const timer = setInterval(() => { try { casino.tick(); } catch (e) { console.error('[tick]', e); } }, tickMs);
+  const count = setInterval(() => stats.log(), 10_000);
   const beat = setInterval(() => { for (const ws of wss.clients) { if (!alive.get(ws)) { ws.terminate(); continue; } alive.set(ws, false); ws.ping(); } }, 20_000);
 
   return {
-    server, casino, auth,
+    server, casino, auth, stats,
     async stop() {
-      clearInterval(timer); clearInterval(beat);
+      clearInterval(timer); clearInterval(beat); clearInterval(count);
       for (const ws of wss.clients) ws.close(1012, 'restart');
       await casino.flush();
       await new Promise<void>((r) => { server.close(() => r()); setTimeout(() => { server.closeAllConnections(); }, 500); });

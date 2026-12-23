@@ -163,8 +163,10 @@ def eyes(name, w):
 # ---------- hair
 def hairline(z, short):
     return np.interp(z, [-.12, -.06, -.02, .02, .045, .068, .1], [-.075, -.06, -.03, .0, .03, .057, .062] if short else [-.09, -.085, -.05, -.01, .03, .060, .064])
-def capf(q, off, short=True, k=.012):
-    return I(k, cranium(q) - off, -(q[:, 1] - hairline(q[:, 2] - .25 * np.maximum(0, np.abs(q[:, 0]) - .045), short)))
+def capf(q, off, short=True, k=.005):
+    # thin at the hairline and full further in, so the edge lies on the skin; single hairs grow over it in the game
+    h = q[:, 1] - hairline(q[:, 2] - .25 * np.maximum(0, np.abs(q[:, 0]) - .045), short); t = np.clip(h / .034, 0, 1); t = t * t * (3 - 2 * t)
+    return I(k, cranium(q) - (.0016 + (off - .0016) * t if off > .003 else off), -h * .8)
 def hair(style, f):
     rnd = np.random.default_rng(5)
     i = np.arange(150); ph = np.arccos(1 - 2 * (i + .5) / 150); th = np.pi * (1 + 5 ** .5) * i
@@ -256,7 +258,7 @@ def torso(P, f):
         d = U(.07, d, ell(q, V(.046, 1.300, .040), V(.066, .058, .050)), sph(q, V(.136, 1.388, -.012), .038), cone(q, V(.02, 1.452, -.02), V(.125, 1.398, -.014), .034, .030))
     else:
         d = U(.09, ell(q, V(0, 1.315, -.004), V(.158, .155, .101)), ell(q, V(0, 1.13, .004), V(.135, .16, .097)), ell(q, V(0, .96, 0), V(.143, .11, .101)))
-        d = U(.05, d, ell(q, V(.07, 1.355, .048), V(.075, .055, .05)), sph(q, V(.160, 1.384, -.012), .048), cone(q, V(.02, 1.452, -.02), V(.15, 1.398, -.014), .046, .040))
+        d = U(.05, d, ell(q, V(.066, 1.340, .022), V(.088, .085, .060)), sph(q, V(.160, 1.384, -.012), .048), cone(q, V(.02, 1.452, -.02), V(.15, 1.398, -.014), .046, .040))
     return U(.05, d, cone(q, V(0, 1.42, -.016), V(0, 1.50, -.02), .06 if f else .068, .045 if f else .054))
 def arm(P, J, f, off=0.0, end=1.0, k=.02):
     q = mir(P); r = (.038, .031, .023) if f else (.047, .038, .028)
@@ -327,23 +329,28 @@ for f in (0, 1):
         if not dress: add(n, trousers, *L, .0065, 1700, TROUS, lw)
         add(n, shoes, [-.2, -.0, -.1], [.2, .16, .18], .005, 700, SHOE, fw)
         if o in (0, 1, 2):
-            cuffs = lambda P: np.maximum(arm(P, J, f, .0085, .985), -((mir(P) - J['handL']) @ V(np.sin(A), -np.cos(A), 0) + .03))
+            cuffs = lambda P: I(.002, arm(P, J, f, .0095, 1.04), np.abs((mir(P) - J['handL']) @ V(np.sin(A), -np.cos(A), 0) + .0145) - .0105)
             chest = lambda P: np.maximum(shirt(P), np.maximum(np.maximum(np.abs(P[:, 0]) - .095, 1.08 - P[:, 1]), -P[:, 2] - .03 * (P[:, 1] > 1.44)))
             add(n, shirt if o else (lambda P: np.minimum(chest(P), cuffs(P))), *B, .0065 if o else .005, 2300 if o else 1300, SHIRT, uw)
             add(n, collar, [-.1, 1.42, -.12], [.1, 1.56, .1], .003, 500, SHIRT, uw)
         if o == 0:
-            hem = .845 if not f else .875
+            hem = .800 if not f else .842; jw = lambda P: np.where((P[:, 1] < 1.0)[:, None] & (np.abs(P[:, 0]) < .235)[:, None], seg_weights(P, J, ['hips', 'spine', 'thighL', 'thighR'], f, 4), seg_weights(P, J, UP, f)); SD = V(np.sin(A), -np.cos(A), 0)
             def jacket(P):
-                q = mir(P); t = U(.05, torso(P, f) - .019, ell(q, V(0, .93, -.002), V(.163 if not f else .172, .15, .119 if not f else .124)))
-                d = U(.035, t, arm(P, J, f, .013, .93)); d = I(.008, d, hem - P[:, 1]); d = S(.006, d, neckcut(P) - .010)
-                d = S(.004, d, vee(P, 1.47, 1.135, .072)); return np.maximum(S(.004, d, np.maximum(np.maximum(np.abs(P[:, 0]) - .25 * np.maximum(1.0 - P[:, 1], 0), P[:, 1] - 1.0), -P[:, 2])), -(torso(P, f) - .009) * .0 - 1)
-            add(n, jacket, *B, .0065, 2700, MAIN, uw)
+                q = mir(P); y = np.clip((1.035 - P[:, 1]) / .235, 0, 1.1); rx = (.150 if not f else .126) + (.049 if not f else .072) * y ** (.8 if not f else .62); rz = (.108 if not f else .100) + (.029 if not f else .038) * y ** .7; zc = -.002 - .006 * y
+                sk = np.maximum((np.sqrt((P[:, 0] / rx) ** 2 + ((P[:, 2] - zc) / rz) ** 2) - 1) * .12, P[:, 1] - 1.035); t = U(.055, torso(P, f) - .019, sk) if f else U(.055, torso(P, f) - .019, sk, ell(q, V(0, 1.12, 0), V(.158, .17, .092))) # the skirt of the jacket covers the hips
+                sl = I(.003, arm(P, J, f, .0145, 1.02), (q - J['handL']) @ SD + .017); d = U(.035, t, sl); d = I(.003, d, hem - .016 * np.clip(np.abs(P[:, 0]) / .2, 0, 1) - P[:, 1]);
+                d = S(.002, d, np.maximum(np.maximum(np.abs(P[:, 0]) - .0022 - .05 * np.maximum(.945 - P[:, 1], 0), P[:, 1] - .95), P[:, 2] + .03)) # the vent at the back
+                d = S(.006, d, neckcut(P) - .010)
+                d = S(.004, d, vee(P, 1.47, 1.135, .072)); return np.maximum(S(.004, d, np.maximum(np.maximum(np.abs(P[:, 0]) - .13 * np.maximum(1.005 - P[:, 1], 0) - 1.5 * np.maximum(hem + .075 - P[:, 1], 0) ** 1.6, P[:, 1] - 1.005), -P[:, 2])), -(torso(P, f) - .009) * .0 - 1)
+            add(n, jacket, [-.55, .76, -.18], [.55, 1.56, .2], .0052, 4600, MAIN, jw)
             def lapel(P):
                 y = np.clip((P[:, 1] - 1.135) / (1.47 - 1.135), 0, 1.2); x = np.abs(P[:, 0]); w = .018 + .034 * np.clip(y * 1.6, 0, 1); w = np.where(y > .72, w - (y - .72) * .07, w)
                 m = np.maximum(np.maximum(.072 * y - .001 - x, x - .072 * y - w), np.maximum(1.14 - P[:, 1], np.maximum(P[:, 1] - 1.462, -P[:, 2])))
-                return shell(P, .014, .0250, m * .9)
-            add(n, lapel, [-.16, 1.12, .0], [.16, 1.49, .17], .0028, 1500, LAPEL, uw)
-            add(n, lambda P: np.minimum(sph(P, V(0, 1.10, (.118 if not f else .098) + .008), .008), sph(P, V(0, 1.02, (.119 if not f else .109) + .010), .008)), [-.03, .98, .08], [.03, 1.13, .15], .003, 120, LAPEL, uw)
+                m = np.maximum(m, -np.maximum(np.abs(y - .765 - (x - .072 * y - w) * 1.2) - .010 - (x - .072 * y - w * .55) * .55, .072 * y + w * .55 - x)) # the notch between collar and lapel
+                return shell(P, .014, .0245, m * .9)
+            add(n, lapel, [-.16, 1.12, .0], [.16, 1.49, .17], .0023, 2300, LAPEL, uw)
+            ZB = [max(z for z in np.arange(.06, .16, .0005) if jacket(np.array([[.006, y, z]]))[0] < 0) for y in (1.10, 1.02)]
+            add(n, lambda P: np.minimum(ell(P, V(0, 1.10, ZB[0] + .001), V(.0085, .0085, .0042)), ell(P, V(0, 1.02, ZB[1] + .001), V(.0085, .0085, .0042))), [-.03, .98, .08], [.03, 1.13, .15], .003, 120, LAPEL, uw)
         if o == 0:
             def tie(P):
                 y = P[:, 1]; w = np.interp(y, [1.10, 1.14, 1.40, 1.425, 1.445, 1.465], [.0, .034, .016, .013, .020, .017]); return U(.004, shell(P, .004, .0145, np.maximum(np.maximum(np.abs(P[:, 0]) - w, 1.10 - y), y - 1.462) * .9), np.maximum(sph(P, V(0, 1.462, .064 if not f else .054), .0165), -P[:, 2]))

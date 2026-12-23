@@ -24,7 +24,7 @@ export class Crowd {
   get(id: number) { return this.all.get(id)?.p; }
   upsert(m: Pub, me: boolean) {
     let b = this.all.get(m.id);
-    if (!b) { const p = new Person(m.look); b = { pub: m, p, tag: null, key: '', path: [], pace: 3.8, tx: m.x, tz: m.z, try: m.ry, seated: false, yaw: m.ry }; this.all.set(m.id, b); this.root.add(p.root); p.root.position.set(m.x, 0, m.z); p.root.rotation.y = m.ry; this.settle(b, true); }
+    if (!b) { const p = new Person(m.look, 'player', me); b = { pub: m, p, tag: null, key: '', path: [], pace: 3.8, tx: m.x, tz: m.z, try: m.ry, seated: false, yaw: m.ry }; this.all.set(m.id, b); this.root.add(p.root); p.root.position.set(m.x, 0, m.z); p.root.rotation.y = m.ry; this.settle(b, true); }
     else {
       const o = b.pub; b.pub = m;
       if (JSON.stringify(o.look) !== JSON.stringify(m.look)) b.p.setLook(m.look);

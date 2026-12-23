@@ -111,3 +111,18 @@ describe('the casino', () => {
     b.ws.close(); await new Promise((r) => setTimeout(r, 60)); const c = new Bot(); c.cookie = a.cookie; await c.open(); await c.until(() => !!c.me()?.table); c.ws.close();
   });
 });
+
+describe('activity for the owner', () => {
+  it('writes a [stats] line only when players or tables change, and counts visitors apart', async () => {
+    const lines: string[] = [], log = () => app.stats.log((l) => lines.push(l)); expect(log()).toBe(false);
+    const id = 'abcdefgh1234'; expect((await post('/api/here', { id })).status).toBe(200); expect((await post('/api/here', { id: '<x>' })).status).toBe(400); expect(app.stats.now()).toEqual({ rooms: 0, players: 0, bots: 0, visitors: 1 }); expect(log()).toBe(false);
+    await post('/api/here', { id, gone: true }); const a = await new Bot().signup('stat1'), b = await new Bot().signup('stat2'); log(); log(); a.send({ t: 'goto', game: 'blackjack' }); await a.until(() => app.casino.players.get(a.id)!.table !== null); log();
+    a.ws.close(); await b.until(() => !app.casino.players.get(a.id)?.conn); log(); expect(lines).toEqual(['[stats] rooms=0 players=2', '[stats] rooms=1 players=2', '[stats] rooms=0 players=1']); expect(app.stats.now().visitors).toBe(0);
+  });
+  it('answers /api/stats only with the key', async () => {
+    const saved = process.env['STATS_KEY'], get = (h: Record<string, string> = {}) => fetch(`http://${base}/api/stats`, { headers: h }); try {
+      delete process.env['STATS_KEY']; expect((await get()).status).toBe(404); process.env['STATS_KEY'] = 'only-a-test'; expect((await get()).status).toBe(401); expect((await get({ authorization: 'Bearer no' })).status).toBe(401);
+      const r = await get({ authorization: 'Bearer only-a-test' }); expect(r.status).toBe(200); expect(r.headers.get('access-control-allow-origin')).toBe('*'); expect(await r.json()).toMatchObject({ game: 'Casino 81', rooms: 0, players: 0, bots: 0, visitors: 0, lastPlayerAt: null });
+    } finally { if (saved === undefined) delete process.env['STATS_KEY']; else process.env['STATS_KEY'] = saved; }
+  });
+});
