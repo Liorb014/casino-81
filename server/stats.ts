@@ -36,6 +36,8 @@ export class Stats {
     let players = 0, bots = 0; const rooms = new Set<number>(); for (const p of this.casino.players.values()) { if (p.bot >= 0) bots++; if (!p.conn) continue; players++; if (p.table) rooms.add(p.table.id); }
     const since = Date.now() - HERE_MS; for (const [id, at] of this.here) if (at < since) this.here.delete(id); if (players) this.lastPlayerAt = Date.now(); return { rooms: rooms.size, players, bots, visitors: this.here.size };
   }
+  /** The sign-in pages open now, by their random ids, and when each last said so. */
+  openPages(): ReadonlyMap<string, number> { this.now(); return this.here; }
   /** Writes "[stats] rooms=N players=M" when either number changed since the last line. */
   log(write: (line: string) => void = console.log) { const { rooms, players } = this.now(), now = `rooms=${rooms} players=${players}`; if (now === this.last) return false; this.last = now; write(`[stats] ${now}`); return true; }
   /** A page at the sign-in form says it is open, or that it has gone in. Only a random id. */

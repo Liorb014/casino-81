@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { EntryLog, type EntryLogOptions } from './entries.ts';
+import { isOurProof, makeProof } from './proof.ts';
 import { Stats } from './stats.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -17,8 +19,8 @@ const TYPES: Record<string, string> = {
 const COOKIE = 'sid';
 const cookie = (req: IncomingMessage) => /(?:^|;\s*)sid=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
 
-export interface AppOptions { store: Store; dist?: string; rng?: Rng; tickMs?: number }
-export function createApp({ store, dist, rng, tickMs = 60 }: AppOptions) {
+export interface AppOptions { store: Store; dist?: string; rng?: Rng; tickMs?: number; entries?: Partial<EntryLogOptions> }
+export function createApp({ store, dist, rng, tickMs = 60, entries: entryOptions }: AppOptions) {
   const auth = new Auth(store);
   const casino = new Casino(store, rng);
   const files = new Map<string, { body: Buffer; gz: Buffer | null; type: string }>();
@@ -46,8 +48,12 @@ export function createApp({ store, dist, rng, tickMs = 60 }: AppOptions) {
     `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}${age === null ? '' : `; Max-Age=${age}`}`;
 
   const stats = new Stats(casino);
+  // The entry history on the owner's activity page: a player is in from signing in until nobody is looking any more.
+  const entries = new EntryLog({ game: 'casino', headers: () => ({ 'X-Entry-Proof': makeProof() }), ...entryOptions });
+  entries.start(() => ({ players: [...casino.players.values()].filter((p) => p.conn && !p.goneAt).map((p) => ({ key: p.id, seat: {} })), tabs: stats.openPages() }));
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     if (path === '/api/stats') { const a = await stats.answer(req.method, req.headers.authorization); res.writeHead(a.status, a.headers); res.end(a.body); return; }
+    if (path === '/api/entry-proof') { res.writeHead(isOurProof(new URL(req.url!, 'http://localhost').searchParams.get('proof')) ? 204 : 404, { 'cache-control': 'no-store' }); res.end(); return; }
     if (path === '/api/health') return json(res, 200, { ok: true, online: casino.online(), tables: casino.tables.size });
     if (path === '/api/me' && req.method === 'GET') {
       const u = await auth.who(cookie(req));
@@ -64,6 +70,7 @@ export function createApp({ store, dist, rng, tickMs = 60 }: AppOptions) {
       // Without "remember me" the cookie goes when the browser closes, and the session ends within a day.
       return json(res, 200, { user: { name: s.user.name } }, { 'set-cookie': setCookie(req, s.token, s.remember ? REMEMBER_MS / 1000 : null) });
     }
+    if (path === '/api/here' && b.gone === true && typeof b.id === 'string') entries.wentIn(b.id); // signed in: a player, not a visitor
     if (path === '/api/here') return json(res, stats.visitor(b.id, b.gone === true) ? 200 : 400, {});
     if (path === '/api/logout') {
       const u = await auth.who(cookie(req));
@@ -140,9 +147,11 @@ export function createApp({ store, dist, rng, tickMs = 60 }: AppOptions) {
     server, casino, auth, stats,
     async stop() {
       clearInterval(timer); clearInterval(beat); clearInterval(count);
+      const told = entries.stop({ carriedOn: false, waitMs: 4000 });
       for (const ws of wss.clients) ws.close(1012, 'restart');
       await casino.flush();
       await new Promise<void>((r) => { server.close(() => r()); setTimeout(() => { server.closeAllConnections(); }, 500); });
+      await told;
       await store.close();
     },
   };
