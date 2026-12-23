@@ -159,7 +159,8 @@ export class View {
     else if (this.mode === 'close' && table && me) { fov = this.close(table, me.pub.seat); this.shot = -1; }
     else if (this.mode === 'float' || !me) {
       const s = this.stick, sp = 7.5 * dt, sx = Math.sin(this.fyaw), cz = Math.cos(this.fyaw), old = this.fly.clone();
-      this.fly.x += (sx * s.y - cz * s.x) * sp; this.fly.z += (cz * s.y + sx * s.x) * sp; this.fly.y += (s.up * 0.7 + Math.sin(this.fpitch) * s.y * 0.8) * sp;
+      this.fly.x += (sx * s.y - cz * s.x) * sp; this.fly.z += (cz * s.y + sx * s.x) * sp; this.fly.y += s.up * 0.7 * sp; // the stick goes only forward, back and sideways; the arrows go up and down
+     
       if (!this.inside(this.fly.x, this.fly.z)) { if (this.inside(this.fly.x, old.z)) this.fly.z = old.z; else if (this.inside(old.x, this.fly.z)) this.fly.x = old.x; else { this.fly.x = old.x; this.fly.z = old.z; } } this.clampFly();
       this.pos.copy(this.fly); this.q.setFromEuler(e.set(this.fpitch, this.fyaw + Math.PI, 0)); fov = 68;
     } else {
