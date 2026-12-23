@@ -133,7 +133,7 @@ export class Person {
   private bones: THREE.Bone[] = [];
   private hi!: THREE.SkinnedMesh; private lo!: THREE.SkinnedMesh;
   private mat: THREE.MeshStandardMaterial;
-  private u = { pal: { value: [] as THREE.Color[] }, noHead: { value: 0 }, jaw: { value: 0 }, puck: { value: 0 }, grip: { value: 0 }, handL: { value: new THREE.Vector3() }, red: { value: 0 } };
+  private u = { pal: { value: [] as THREE.Color[] }, noHead: { value: 0 }, jaw: { value: 0 }, puck: { value: 0 }, grip: { value: 0 }, fist: { value: new THREE.Vector4() }, handL: { value: new THREE.Vector3() }, red: { value: 0 } };
   private t = Math.random() * 10;
   private phase = 0;
   private blend = 0; // 0 standing, 1 sitting
@@ -149,11 +149,21 @@ export class Person {
     this.look = look;
     this.mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6, metalness: 0 });
     this.mat.onBeforeCompile = (s) => {
-      s.uniforms['uPal'] = this.u.pal; s.uniforms['uNoHead'] = this.u.noHead; s.uniforms['uRed'] = this.u.red; s.uniforms['uJaw'] = this.u.jaw; s.uniforms['uPuck'] = this.u.puck; s.uniforms['uGrip'] = this.u.grip; s.uniforms['uHandL'] = this.u.handL;
+      s.uniforms['uPal'] = this.u.pal; s.uniforms['uNoHead'] = this.u.noHead; s.uniforms['uRed'] = this.u.red; s.uniforms['uJaw'] = this.u.jaw; s.uniforms['uPuck'] = this.u.puck; s.uniforms['uGrip'] = this.u.grip; s.uniforms['uFist'] = this.u.fist; s.uniforms['uHandL'] = this.u.handL;
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\nconst vec3 HC = vec3(0., 1.668, .002); const float HS = 1.13; const vec3 FING = vec3(${REST_L.x}, ${REST_L.y}, 0.), PALM = vec3(${PALM_L.x}, ${PALM_L.y}, 0.);\nattribute float reg; uniform vec3 uPal[17]; uniform float uNoHead, uJaw, uPuck, uGrip; uniform vec3 uHandL; varying vec3 vPal; varying vec3 vMou; varying float vRo; varying float vSkin; varying vec4 vEye;\nconst float RO[17] = float[17](${ROUGH.map((r) => r.toFixed(2)).join()});`)
+        .replace('#include <common>', `#include <common>\nconst vec3 HC = vec3(0., 1.668, .002); const float HS = 1.13; const vec3 FING = vec3(${REST_L.x}, ${REST_L.y}, 0.), PALM = vec3(${PALM_L.x}, ${PALM_L.y}, 0.);\nattribute float reg; uniform vec3 uPal[17]; uniform float uNoHead, uJaw, uPuck, uGrip; uniform vec3 uHandL; uniform vec4 uFist; varying vec3 vPal; varying vec3 vMou; varying float vRo; varying float vSkin; varying vec4 vEye;\nconst float RO[17] = float[17](${ROUGH.map((r) => r.toFixed(2)).join()});
+// Closes the hand: the fingers roll in from the knuckles, the thumb comes over them. uFist: the left hand's three fingers and its index, then the right one's.
+void fist(vec3 at, inout vec3 v, inout vec3 n) {
+ float side = at.x > 0. ? 1. : -1.; vec2 F = side > 0. ? uFist.xy : uFist.zw; if (F.x + F.y < .004 || reg > 127.5) return; vec3 p = vec3(at.x * side, at.yz) - uHandL; float al = dot(p, FING), pa = dot(p, PALM); if (al < .03 || al > .21 || abs(pa) > .06 || abs(p.z) > .09) return;
+ bool thumb = p.z > .045 - max(0., al - .06) * .1 && al < .125; vec3 q = p, m = vec3(n.x * side, n.yz);
+ if (thumb) { vec2 d = vec2(al - .042, p.z - .034); float g = smoothstep(.0, .035, length(d) * step(0., d.x + d.y)), a = 1.15 * F.x * g, s = sin(a), o = cos(a); q = FING * (.042 + d.x * o + d.y * s) + PALM * (pa + .023 * F.x * g); q.z = .034 - d.x * s + d.y * o; float nf = dot(m, FING); m = FING * (nf * o + m.z * s) + PALM * dot(m, PALM) + vec3(0., 0., m.z * o - nf * s); }
+ else if (al > .078) { float c = p.z > .0187 ? F.y : F.x, u = al - .078, a = min(u / .026, 4.1) * c, R = .026 / max(c, .001), s = sin(a), o = cos(a); float x = .078 + (c > .002 ? R * s : u) - pa * s, y = (c > .002 ? R * (1. - o) : 0.) + pa * o; q = FING * x + PALM * y; q.z = p.z * (1. - .06 * c); float nf = dot(m, FING), np = dot(m, PALM); m = FING * (nf * o - np * s) + PALM * (nf * s + np * o) + vec3(0., 0., m.z); }
+ v = q + uHandL; v.x *= side; n = vec3(m.x * side, m.yz);
+}`)
+        .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n { vec3 v0 = position; fist(position, v0, objectNormal); }`)
         // The mouth: what is below the line between the lips goes down with the jaw. The thin dark strip on that line is stretched into the opening.
         .replace('#include <begin_vertex>', `#include <begin_vertex>
+ { vec3 n0 = normal; fist(position, transformed, n0); }
  // Something thin is held between the index and the middle finger: they open from the knuckles, just as far as it is thick.
  if (uGrip > 0. && reg < 127.5 && position.x > 0.) { vec3 p = position - uHandL; float al = dot(p, FING), k = max(0., al - .074) / .034; if (k > 0. && al < .19 && abs(dot(p, PALM)) < .034 && abs(p.z) < .05) transformed.z += (p.z > .0187 * (1. + .1 * k) ? .55 : -.45) * uGrip * k; }
  // Lips drawn together and forward.
@@ -313,6 +323,8 @@ ${VEINS}`)
     this.u.jaw.value = Math.max(em === 'laugh' ? e * (0.014 + 0.012 * Math.abs(Math.sin(et * 9))) : 0, em === 'rage' ? e * (0.008 + 0.014 * Math.abs(Math.sin(et * 7))) : 0, this.cheerT > 0 ? 0.017 * Math.min(1, this.cheerT * 3) : 0, this.said > 0.03 ? this.said * 0.015 : 0);
     this.u.puck.value = Math.max(em === 'kiss' ? ss(0.2, 0.5, et) * (1 - ss(1.0, 1.35, et)) : 0, this.smoke && !this.smoke.over ? this.smoke.mouth * 0.55 : 0, this.drink ? this.drink.lift * 0.5 : 0, this.said > 0.03 ? Math.max(0, Math.sin(this.t * 5.1)) * 0.5 : 0);
     const grip = this.smoke && !this.smoke.over && this.smoke.end < 0 ? GRIP[this.smoke.kind]! : 0; this.u.grip.value += (grip - this.u.grip.value) * Math.min(1, dt * 10); if (grip === 0 && this.u.grip.value < 0.0003) this.u.grip.value = 0;
+    // Fists for banging, and in the disco the hand that points has one finger out.
+    { const f = this.u.fist.value, both = em === 'rage' ? e : 0, w = D?.point ? e : 0, k = Math.min(1, dt * 14), to = [Math.max(both, D?.point === 1 ? w : 0), both, Math.max(both, em === 'bang' ? e : 0, D?.point === -1 ? w : 0), Math.max(both, em === 'bang' ? e : 0)]; (['x', 'y', 'z', 'w'] as const).forEach((c, i) => { f[c] += (to[i]! - f[c]) * k; if (f[c] < 0.002 && !to[i]) f[c] = 0; }); }
     const sm = this.smoke; if (sm && !sm.over) ePitch -= sm.head * 0.2;
     const dr = this.drink; if (dr) ePitch -= dr.tip * (dr.kind === 2 ? 0.5 : 0.22 + dr.angle * 0.12);
     const B = this.bones, t = this.t, up = !!D && et < EMOTES[em!] - 0.5, sitting = this.pose === 'sit' && !up ? 1 : 0; this.off += ((up && this.pose === 'sit' ? 1 : 0) - this.off) * Math.min(1, dt * 5);

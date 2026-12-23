@@ -3,7 +3,7 @@ import type { Emote } from '../../shared/emotes.ts';
 /** The dances and their beats in a minute. */
 export const DANCES: Partial<Record<Emote, number>> = { disco: 118, dance: 112, mizrahi: 100, trance: 136, jump: 126, twist: 120, robot: 104, salsa: 98 };
 /** Where the body is at one moment of a dance. Hands: place, elbow, fingers, palm, in the chest's space. Feet: how far from where they stand. First left, then right. */
-export interface Step { x: number; y: number; z: number; twist: number; spin: number; roll: number; lean: number; chest: number; pitch: number; yaw: number; hands: [number[], number[]]; feet: [number[], number[]] }
+export interface Step { x: number; y: number; z: number; twist: number; spin: number; roll: number; lean: number; chest: number; pitch: number; yaw: number; hands: [number[], number[]]; feet: [number[], number[]]; /** The side whose hand points with one finger: 1 left, -1 right. */ point?: number }
 const { sin, cos, PI, abs, max, floor } = Math, ss = (a: number, b: number, v: number) => { const k = Math.min(1, max(0, (v - a) / (b - a))); return k * k * (3 - 2 * k); };
 const mix = (a: number[], b: number[], k: number) => a.map((v, i) => v + (b[i]! - v) * k);
 const hip = (x: number) => [x * 0.29, -0.25, 0.04, x, 0, -0.7, -x * 0.55, -0.6, 0.55, -x, 0, 0];
@@ -16,7 +16,7 @@ export function step(em: Emote, t: number): Step {
   if (em === 'disco') { // one hand on the hip, the other points up to the ball and down across the body
     const side = floor(b / 8) % 2 ? 1 : -1, u = ss(0.12, 0.88, 0.5 - 0.5 * C), arc = sin(PI * u), up = [side * 0.4, 0.52, 0.1, side, -0.4, -0.3, side * 0.55, 1, 0.1, 0, 0, 1], low = [-side * 0.27, -0.2, 0.27, side, -0.2, -0.5, -side * 0.55, -1, 0.3, side * 0.3, 0, -1];
     both((x) => { if (x !== side) return hip(x); const h = mix(low, up, u); h[2]! += arc * 0.16; h[0]! += side * arc * 0.1; return h; });
-    o.x = side * 0.085 * (1 - 2 * u); o.roll = side * 0.14 * (2 * u - 1); o.twist = side * 0.22 * (1 - u * 2); o.chest = -side * 0.2 * (1 - 2 * u); o.yaw = side * (0.45 * u - 0.2 * (1 - u)); o.pitch = 0.22 - 0.55 * u; o.y -= 0.03 * (1 - u); const w = side > 0 ? 1 : 0; o.feet[0][0] = 0.1; o.feet[1][0] = -0.1; o.feet[w]![1] = 0.05 * u; o.feet[w]![2] = 0.05 * u;
+    o.point = side; o.x = side * 0.085 * (1 - 2 * u); o.roll = side * 0.14 * (2 * u - 1); o.twist = side * 0.22 * (1 - u * 2); o.chest = -side * 0.2 * (1 - 2 * u); o.yaw = side * (0.45 * u - 0.2 * (1 - u)); o.pitch = 0.22 - 0.55 * u; o.y -= 0.03 * (1 - u); const w = side > 0 ? 1 : 0; o.feet[0][0] = 0.1; o.feet[1][0] = -0.1; o.feet[w]![1] = 0.05 * u; o.feet[w]![2] = 0.05 * u;
   } else if (em === 'robot') {
     const k = floor(b), f = ss(0, 0.24, b - k), A = SEQ[(k + SEQ.length - 1) % SEQ.length]!, B = SEQ[k % SEQ.length]!, j = 0.012 * Math.exp(-(b - k) * 7) * sin((b - k) * 60);
     both((x, i) => { const h = mix(ROBOT[A[i as 0 | 1]](x), ROBOT[B[i as 0 | 1]](x), f); h[1]! += j; return h; }); o.spin = A[2] + (B[2] - A[2]) * f; o.yaw = A[3] + (B[3] - A[3]) * f; o.pitch = 0; o.y = -0.05 - 0.03 * (k % 2 ? f : 1 - f); o.lean = 0.02 + j; o.roll = (k % 2 ? 1 : -1) * 0.05 * (2 * f - 1);
