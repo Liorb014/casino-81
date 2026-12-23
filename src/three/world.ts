@@ -29,7 +29,7 @@ export class World {
     this.scene.add(new THREE.HemisphereLight('#ffdcae', '#4a2430', 0.75));
     // One real lamp with shadows, which goes to the table (or the person) the player is looking at.
     this.lamp = new THREE.SpotLight('#ffe3b8', 21, 9, 0.95, 0.75, 1.6); this.lamp.castShadow = true; this.lamp.shadow.mapSize.setScalar(this.low ? 1024 : 2048); this.lamp.shadow.bias = -0.0006; this.lamp.shadow.normalBias = 0.012; this.lamp.shadow.camera.near = 0.6; this.scene.add(this.lamp, this.lamp.target);
-    this.hall = new Hall(); this.chips = new ChipField(); this.crowd = new Crowd((id) => this.info.get(id)); this.scene.add(this.hall.root, this.lobby.root, this.chips.root, this.crowd.root);
+    this.hall = new Hall(); this.chips = new ChipField(); this.crowd = new Crowd((id) => this.info.get(id)); this.crowd.onKnock = (id, k) => { this.tables.get(id)?.knock(k); if (this.crowd.all.get(this.me)?.pub.table === id) this.view.shake(k); }; this.scene.add(this.hall.root, this.lobby.root, this.chips.root, this.crowd.root);
     this.hall.setPlaces(Object.fromEntries(GAMES.map((g) => [g, WINGS[g].minTables])) as Record<Game, number>); this.view.door = () => this.lobby.open; this.resize();
   }
   resize() { const w = innerWidth, h = innerHeight; this.r.setPixelRatio(this.ratio); this.r.setSize(w, h, false); screen.h = this.r.domElement.height; this.view.cam.aspect = w / h; }

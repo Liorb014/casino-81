@@ -29,6 +29,8 @@ export class Card {
     if (this.to.distanceToSquared(p) < 1e-8 && Math.abs(this.q1.dot(q)) > 0.99999) return false;
     this.from.copy(this.mesh.position); this.q0.copy(this.mesh.quaternion); this.to.copy(p); this.q1.copy(q); this.t = 0; this.d = dur; this.wait = wait; this.lift = lift; return true;
   }
+  /** The table shook: a card that lies still jumps a little. */
+  hop(y: number) { if (this.t >= 1 && !this.dead) this.mesh.position.y = this.to.y + y; }
   get waiting() { return this.wait > 0; }
   update(dt: number) {
     if (this.t >= 1) return;
@@ -74,6 +76,9 @@ export class ChipField {
   big = 1; private sc = new THREE.Vector3(1, 1, 1);
   private timed = 0;
   set(table: number, s: Stack[]) { this.stacks.set(table, s); this.dirty = true; for (const x of s) this.timed = Math.max(this.timed, x.on ?? 0, x.off ?? 0); }
+  private hops = new Map<number, [number, number]>();
+  /** The table shook: its chips jump, the higher ones more. */
+  hop(table: number, k: number) { this.hops.set(table, [performance.now(), k]); this.dirty = true; }
   drop(table: number) { if (this.stacks.delete(table)) this.dirty = true; }
   fly(from: THREE.Vector3, to: THREE.Vector3, amount: number, d = 0.5, delay = 0, low = 0.2) { if (this.flights.length < 60) this.flights.push({ from: from.clone(), to: to.clone(), chips: split(amount, 8), t: -delay / d, d, low }); }
   update(dt: number) {
@@ -84,7 +89,8 @@ export class ChipField {
       if (n[i]! >= this.cap) return;
       this.q.setFromEuler(this.e.set(tilt, r, 0)); this.m.compose(this.p.set(x, y, z), this.q, by); this.mesh[i]!.setMatrixAt(n[i]!++, this.m);
     };
-    for (const list of this.stacks.values()) for (const s of list) if (now >= (s.on ?? 0) && now < (s.off ?? Infinity)) split(s.amount).forEach((c, k) => { const j = Math.sin(k * 12.9 + s.x * 78) * 0.0022; put(c, s.x + j, s.y + H * (k + 0.5), s.z - j * 0.7, k * 1.7 + s.x * 9); });
+    for (const [id, [at]] of this.hops) if (now - at > 420) this.hops.delete(id);
+    for (const [id, list] of this.stacks) { const hp = this.hops.get(id), a = hp ? (now - hp[0]) / 420 : 1, up = hp ? hp[1] * 0.011 * Math.abs(Math.sin(a * Math.PI * 2)) * (1 - a) : 0; for (const s of list) if (now >= (s.on ?? 0) && now < (s.off ?? Infinity)) split(s.amount).forEach((c, k) => { const j = Math.sin(k * 12.9 + s.x * 78) * 0.0022; put(c, s.x + j * (1 + up * 160), s.y + H * (k + 0.5) + up * (1 + k * 0.45), s.z - j * 0.7 * (1 + up * 160), k * 1.7 + s.x * 9 + up * 20, up * Math.sin(k * 7 + s.z * 90) * 9); }); }
     for (const f of this.flights) {
       f.t += dt / f.d; if (f.t < 0 || f.t >= 1) continue;
       const e = f.t * f.t * (3 - 2 * f.t), b = 1 + (this.big - 1) * Math.min(1, f.t * 5, (1 - f.t) * 5); this.sc.setScalar(b);
@@ -92,6 +98,6 @@ export class ChipField {
     }
     const had = this.flights.length; this.flights = this.flights.filter((f) => f.t < 1);
     this.mesh.forEach((m, i) => { m.count = n[i]!; m.instanceMatrix.needsUpdate = true; m.visible = n[i]! > 0; });
-    this.dirty = had !== this.flights.length;
+    this.dirty = had !== this.flights.length || this.hops.size > 0;
   }
 }

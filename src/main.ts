@@ -22,6 +22,7 @@ import { CHIPS, chipName } from './three/pieces.ts';
 import { LAST, TOP_Y, money, multiplier, type TableView } from './three/tables.ts';
 import { FONT, GAME_COLOR, GAME_NAME } from './three/textures.ts';
 import type { Mode } from './three/view.ts';
+import { DANCES } from './three/dance.ts';
 import { EMOJI, EMOTES, EMOTE_LIST, type Emote } from '../shared/emotes.ts';
 import { World } from './three/world.ts';
 
@@ -312,12 +313,13 @@ function leaveSheet() {
   sheet(`${GAME_NAME[g]} · ${tableName(g, t.info.idx + 1)}`, `${what ? `<p class="small">${tr(what)}</p>` : ''}<div class="row fill"><button class="btn go" data-k="up">${tr('לצאת מהמשחק')}</button><button class="btn" data-k="games">${tr('לעבור למשחק אחר')}</button></div>`, (d) => { if (d['k'] === 'games') return gamesSheet(); closeSheet(); net.send({ t: 'getup' }); });
 }
 /** What the player's own character can do: an emoji over the head, a gesture, a smoke or a line. */
-const GEST: Record<Emote, [string, string]> = { wave: ['👋', 'שלום'], clap: ['👏', 'מחיאות כפיים'], cheer: ['🙌', 'ידיים למעלה'], laugh: ['😂', 'צחוק'], facepalm: ['🤦', 'יד על הפנים'], kiss: ['😘', 'נשיקה באוויר'], dance: ['🕺', 'ריקוד'], bang: ['✊', 'מכה בשולחן'], bow: ['🎩', 'קידה'] };
+const GEST: Record<Emote, [string, string]> = { wave: ['👋', 'שלום'], clap: ['👏', 'מחיאות כפיים'], cheer: ['🙌', 'ידיים למעלה'], laugh: ['😂', 'צחוק'], facepalm: ['🤦', 'יד על הפנים'], kiss: ['😘', 'נשיקה באוויר'], bow: ['🎩', 'קידה'], bang: ['✊', 'מכה בשולחן'], rage: ['😡', 'דפיקת כעס'], disco: ['🕺', 'דיסקו'], dance: ['👟', 'צעד לצד'], mizrahi: ['💃', 'מזרחית'], trance: ['⚡', 'טראנס'], jump: ['🎉', 'קפיצות'], twist: ['🌀', 'טוויסט'], robot: ['🤖', 'רובוט'], salsa: ['🌶️', 'סלסה'] };
 const CIGAR = '<svg viewBox="0 0 24 24" width="22" height="22" style="display:block"><path d="M4 16L17 9" stroke="#9a5a2e" stroke-width="5.5" stroke-linecap="round"/><path d="M8.5 13.6L10 12.800" stroke="#e6bb58" stroke-width="5.700"/><circle cx="18.400" cy="8.300" r="2.400" fill="#ff6a20"/></svg>';
 function actSheet() {
   const b = me(); if (!b || document.querySelector('#sheet.look')) return; const on = !!b.p.smoke && b.p.smoke.end < 0, a = (k: string, n: string, e: string) => `<button class="btn" data-f="${k}"><i>${e}</i>${tr(n)}</button>`;
   const smoke = !settings.smoke ? '' : on ? a('puff', 'שאיפה', '💨') + a('ash', 'לאפר', '🫳') + a('out', 'לכבות', '✖️') : '', fresh = settings.smoke ? a('smoke1', 'סיגריה', '🚬') + a('smoke2', 'סיגר', CIGAR) : '', beer = b.p.drink?.kind === 1 && b.p.drink.end < 0, drink = settings.drink ? a('shot', 'שוט', '🥃') + a('beer', 'בירה', '🍺') + (beer ? a('sip', 'לגימה', '😋') : '') : '', line = settings.lines ? a('line', 'שורה עם קשית', '💵') + a('bare', 'שורה ישר מהשולחן', '👃') : '';
-  sheet(tr('הדמות שלי'), `<div class="emo">${EMOJI.map((e) => `<button data-e="${e}">${e}</button>`).join('')}</div><h3>${tr('תנועות')}</h3><div class="acts">${EMOTE_LIST.map((e) => `<button class="btn" data-e="${e}"><i>${GEST[e][0]}</i>${tr(GEST[e][1])}</button>`).join('')}</div>${fresh || line || drink ? `<h3>${tr('שתייה, עישון וקוק')}</h3><div class="acts two">${drink}</div><div class="acts two">${fresh}</div><div class="acts two">${smoke}</div><div class="acts two">${line}</div>` : ''}`, (d) => {
+  const moves = (d: boolean) => EMOTE_LIST.filter((e) => e in DANCES === d).map((e) => `<button class="btn" data-e="${e}"><i>${GEST[e][0]}</i>${tr(GEST[e][1])}</button>`).join('');
+  sheet(tr('הדמות שלי'), `<div class="emo">${EMOJI.map((e) => `<button data-e="${e}">${e}</button>`).join('')}</div><h3>${tr('תנועות')}</h3><div class="acts">${moves(false)}</div><h3>${tr('ריקודים')}</h3><div class="acts">${moves(true)}</div>${fresh || line || drink ? `<h3>${tr('שתייה, עישון וקוק')}</h3><div class="acts two">${drink}</div><div class="acts two">${fresh}</div><div class="acts two">${smoke}</div><div class="acts two">${line}</div>` : ''}`, (d) => {
     closeSheet(); const f = d['f']; if (d['e']) return net.send({ t: 'fx', e: d['e'] }); if (!f) return;
     if (f === 'line' || f === 'bare') { W.view.self = 0; W.view.cine = true; net.send({ t: 'line', bare: f === 'bare' }); }
     else if (f === 'smoke1' || f === 'smoke2') { net.send({ t: 'smoke', k: f === 'smoke1' ? 1 : 2 }); W.view.showMe(4.4); } else if (f === 'shot' || f === 'beer') { net.send({ t: 'drink', k: f === 'beer' ? 1 : 2 }); W.view.showMe(f === 'beer' ? 3.6 : 3.4); } else if (f === 'out') net.send({ t: 'smoke', k: 0 }); else net.send({ t: f });

@@ -119,8 +119,12 @@ export class View {
   }
 
   /** Behind the character, or wherever around it the finger has turned the camera to. It never goes through a wall. */
+  private far = 0; private dancer = new THREE.Vector3(); private jolt = 0;
+  /** The table the player sits at was hit. */
+  shake(k: number) { this.jolt = Math.max(this.jolt, k); }
   private behind(me: Body, dt: number) {
-    const r = me.p.root.position, sit = me.p.pose === 'sit', cp = THREE.MathUtils.clamp(this.pitch - (sit ? 0.12 : 0.2), -1.3, 0.08), ry = me.p.root.rotation.y, at = new THREE.Vector3(r.x + (sit ? Math.sin(ry) * this.seatAt[0] : 0), sit ? this.seatAt[1] : 1.62, r.z + (sit ? Math.cos(ry) * this.seatAt[0] : 0)), dir = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(cp), Math.sin(cp), Math.cos(this.yaw) * Math.cos(cp)); let d = this.orbit * (sit ? 0.9 : 1);
+    const r = me.p.root.position, sit = me.p.pose === 'sit'; this.far += ((me.p.dancing ? 1 : 0) - this.far) * Math.min(1, dt * 3); let cp = THREE.MathUtils.clamp(this.pitch - (sit ? 0.12 : 0.2), -1.3, 0.08); if (cp < -0.2) cp += (-0.2 - cp) * this.far * 0.85; // a dancer is looked at from lower down
+    const ry = me.p.root.rotation.y, at = new THREE.Vector3(r.x + (sit ? Math.sin(ry) * this.seatAt[0] : 0), sit ? this.seatAt[1] : 1.62, r.z + (sit ? Math.cos(ry) * this.seatAt[0] : 0)), dir = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(cp), Math.sin(cp), Math.cos(this.yaw) * Math.cos(cp)); let d = this.orbit * (sit ? 0.9 : 1); if (this.far > 0.005) { at.lerp(me.p.floor(this.dancer).setY(1.28), this.far); d += (3.1 - d) * this.far; }
     // While the ball runs, the camera looks over to the roulette wheel.
     const g = this.watch, go = sit && g && g.info.game === 'roulette' && g.msg && (g.msg.s.phase === 'spin' || (g.shown >= 0 && g.shown < 2.5)) ? 1 : 0, board = sit && g && g.info.game === 'roulette' && g.shown >= 2.5 ? 1 : 0; this.over += (board - this.over) * Math.min(1, dt * 1.5); this.pull += (go - this.pull) * Math.min(1, dt * 1.7); if (g && this.pull > 0.005) { const w = g.world(RL.wheelX, 1.42, 0); at.lerp(w, this.pull * 0.97); d *= 1 + this.pull * 0.08; }
     if (g && this.over > 0.005) { const w = g.world(RL.gridX + RL.cell * 6, 1.0, RL.gridZ + RL.cellH * 2.6), c = cp - 0.34 * this.over; at.lerp(w, this.over * 0.85); dir.set(Math.sin(this.yaw) * Math.cos(c), Math.sin(c), Math.cos(this.yaw) * Math.cos(c)); d *= 1 + this.over * 0.36; }
@@ -185,6 +189,7 @@ export class View {
     // Buttons cover the bottom of the screen, so the middle of the picture moves up.
     const lift = this.mode === 'close' && this.cine && me?.p.line && me.p.line.t < 8.8 ? this.pad.bottom * 0.5 : this.facing ? this.pad.bottom * 0.4 : this.mode === 'close' || this.drift ? 0 : this.mirror ? 0 : this.third ? Math.min(0.125, this.pad.bottom * 0.42) : this.pad.bottom * 0.42; this.lift += (lift - this.lift) * Math.min(1, dt * 6); this.slide += ((this.mirror ? this.pad.side : 0) - this.slide) * Math.min(1, dt * 6);
     const vw = innerWidth, vh = innerHeight; c.setViewOffset(vw, vh, Math.round(this.slide * vw), Math.round(this.lift * vh), vw, vh);
+    if (this.jolt > 0.01) { c.position.y += Math.sin(performance.now() / 17) * 0.011 * this.jolt; c.position.x += Math.sin(performance.now() / 23) * 0.006 * this.jolt; this.jolt *= Math.exp(-dt * 9); }
     c.updateProjectionMatrix(); c.updateMatrixWorld();
     me?.p.hideHead(this.mode === 'eyes' && !this.third && !this.mirror && !this.facing && this.k > 0.6);
   }

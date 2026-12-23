@@ -4,6 +4,7 @@ import { t } from '../i18n.ts';
 import { settings } from '../settings.ts';
 import { sound } from '../sound.ts';
 import type { Spot } from './line.ts';
+import { DANCES, DiscoBall } from './dance.ts';
 import { EMOTES, type Emote } from '../../shared/emotes.ts';
 import { FloatEmoji } from './emoji.ts';
 import type { Pub } from '../net.ts';
@@ -53,9 +54,14 @@ export class Crowd {
   /** An emoji over somebody's head, or a gesture. */
   fx(id: number, e: string, me: boolean) {
     const b = this.all.get(id); if (!b) return; const near = me || b.p.root.position.distanceTo(this.ear) < 9;
-    if (Object.hasOwn(EMOTES, e)) { b.p.emote(e as Emote, () => { if (near) e === 'clap' ? sound.clap() : sound.thump(); }); if (near && e === 'laugh') sound.laugh(b.pub.look.body === 1); if (e === 'kiss') setTimeout(() => this.fx(id, '💋', me), 950); return; }
+    if (Object.hasOwn(EMOTES, e)) { b.p.emote(e as Emote, (n) => { if (DANCES[e as Emote]) { if (near) sound.beat(e, n, 60 / DANCES[e as Emote]!); return; } if (e === 'clap') { if (near) sound.clap(); return; } const hard = e === 'rage'; if (near) hard && b.pub.table ? sound.rage() : sound.thump(); if (b.pub.table) this.onKnock(b.pub.table, hard ? 1 : 0.45); });
+      this.balls = this.balls.filter((q) => q.id !== id || (q.dispose(), false)); if (e === 'disco' && b.p.root.position.distanceTo(this.ear) < 22) this.balls.push(new DiscoBall(id, EMOTES.disco, this.root)); if (e === 'rage') this.fx(id, '😡', me);
+      if (near && e === 'laugh') sound.laugh(b.pub.look.body === 1); if (e === 'kiss') setTimeout(() => this.fx(id, '💋', me), 950); return; }
     const old = this.emojis.filter((q) => q.id === id); if (old.length > 2) old[0]!.t = 9; for (const q of old) q.up += 0.27; this.emojis.push(new FloatEmoji(id, e, this.root)); if (near) sound.pop();
   }
+  /** A fist came down on a table: how hard, from 0 to 1. */
+  onKnock: (table: number, k: number) => void = () => {};
+  balls: DiscoBall[] = []; private spot = new THREE.Vector3();
   emojis: FloatEmoji[] = [];
   move(id: number, x: number, z: number, ry: number) { const b = this.all.get(id); if (!b) return; b.pub.ry = ry; if (b.pub.table) return; b.pub.x = b.tx = x; b.pub.z = b.tz = z; b.try = ry; }
   remove(id: number) { const b = this.all.get(id); if (!b) return; for (const q of this.emojis) if (q.id === id) q.t = 9; this.all.delete(id); b.p.root.removeFromParent(); b.p.dispose(); dropLabel(b.tag); }
@@ -83,6 +89,7 @@ export class Crowd {
       if (seen && (d < 22 || (i + this.frame) % 3 === 0)) b.p.update(dt * (d < 22 ? 1 : 3));
       if (b.tag) { b.tag.visible = settings.names && seen && !isMe && d < 13 && d > 0.6 && b.pub.table !== close; if (b.tag.visible) { r.updateWorldMatrix(true, true); b.p.headTop(b.tag.position); const k = Math.max(0.75, Math.min(1.7, d / 4)) * 0.13, a = b.tag.scale.x / b.tag.scale.y; b.tag.scale.set(k * a, k, 1); } }
     });
+    if (this.balls.length) this.balls = this.balls.filter((q) => { const b = this.all.get(q.id); if (b && !b.p.dancing) q.t = Math.max(q.t, EMOTES.disco - 0.5); if (b && q.update(dt, b.p.floor(this.spot))) return true; q.dispose(); return false; });
     for (const q of this.emojis) { const b = this.all.get(q.id); if (b) { b.p.root.updateWorldMatrix(true, true); b.p.headTop(q.at); } q.update(dt, cam); } if (this.emojis.some((q) => q.t >= 3.6)) this.emojis = this.emojis.filter((q) => (q.t >= 3.6 ? (q.dispose(), false) : true));
     this.frame++; this.ear.copy(cam);
   }

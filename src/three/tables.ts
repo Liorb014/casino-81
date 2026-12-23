@@ -406,9 +406,12 @@ export class TableView {
     });
   }
 
+  private hopAt = 0; private hopK = 0;
+  /** Somebody hit the table: the cards and the chips on it jump. */
+  knock(k: number) { this.hopAt = performance.now(); this.hopK = k; this.ctx.chips.hop(this.info.id, k); }
   update(now: number, dt: number, cam: THREE.Vector3, close = false) {
     const d = Math.hypot(cam.x - this.pose.x, cam.z - this.pose.z), near = d < 15; this.root.visible = d < 40; if (!this.root.visible) return;
-    for (const c of this.cards.values()) c.update(dt); for (const c of this.gone) c.update(dt); if (this.gone.length) this.gone = this.gone.filter((c) => !c.dead || c.mesh.parent);
+    for (const c of this.cards.values()) c.update(dt); if (this.hopAt) { const a = Math.min(1, (now - this.hopAt) / 380); let i = 0; for (const c of this.cards.values()) c.hop(this.hopK * 0.014 * Math.abs(Math.sin(a * Math.PI * 2 + (i++ % 3) * 0.3)) * (1 - a)); if (a >= 1) this.hopAt = 0; } for (const c of this.gone) c.update(dt); if (this.gone.length) this.gone = this.gone.filter((c) => !c.dead || c.mesh.parent);
     for (const l of this.lampParts) l.visible = !close && !(d < 4.2 && cam.y > 2.55);
     if (near) this.dealer.update(dt); this.dealer.setLod(d > 7.5);
     this.dealer.root.visible = d < 45;

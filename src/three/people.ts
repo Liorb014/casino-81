@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FACE_FROM, LINE_END, LINE_S, LineShow, RED_FROM, grains, powderMat, type Fit, type Spot } from './line.ts';
 import { GRIP, HOLD, INSET, SmokeShow, ss, type Tray } from './smoke.ts';
 import { DrinkShow } from './drink.ts';
+import { DANCES, step } from './dance.ts';
 import { EMOTES, SMOKE_MS, type Emote } from '../../shared/emotes.ts';
 import { COLORS, HAIR_COLORS, SKINS, type Look } from '../../shared/look.ts';
 
@@ -246,6 +247,11 @@ ${VEINS}`)
   private folP = new THREE.Vector3(); private folT = 0; private folK = 0;
   /** The right hand goes to a point in the casino, for as long as this is called. */
   follow(p: THREE.Vector3) { this.folP.copy(p); this.folT = 0.06; }
+  /** How far a player who dances has stepped back from the chair. */
+  private off = 0;
+  get dancing() { return !!this.em && !!DANCES[this.em]; }
+  /** Where this person stands on the floor, also while dancing behind the chair. */
+  floor(out: THREE.Vector3) { const r = this.root.rotation.y, d = this.pose === 'sit' ? 0.56 * this.off : 0; return out.set(this.root.position.x - Math.sin(r) * d, 0, this.root.position.z - Math.cos(r) * d); }
   /** A gesture. `beat` is called at each clap or knock. */
   emote(e: Emote, beat: (n: number) => void = () => {}) { if (e === 'cheer') return this.cheer(); this.em = e; this.emT = 0; this.emN = 0; this.onEm = beat; }
   private inRoot(x: number, y: number, z: number, out: THREE.Vector3) { const h = this.bones[B_HEAD]!; h.updateWorldMatrix(true, false); return this.root.worldToLocal(out.set(x, y, z).applyMatrix4(h.matrixWorld)); }
@@ -297,15 +303,19 @@ ${VEINS}`)
     // A gesture: how much of it there is now, and what the back and the head do in it.
     let em = this.em, e = 0, eLean = 0, ePitch = 0, eYaw = 0, eRoll = 0; const et = (this.emT += dt);
     if (em) { const D = EMOTES[em]; if (et >= D || this.pose === 'walk') em = this.em = null; else { e = Math.min(1, et * 4.5, (D - et) * 4); e = e * e * (3 - 2 * e); } }
-    if (em === 'laugh') { eLean = 0.1 + Math.abs(Math.sin(et * 9)) * 0.05; ePitch = -0.34 + Math.sin(et * 18) * 0.05; } else if (em === 'facepalm') { ePitch = 0.36; eYaw = Math.sin(et * 5) * 0.16; } else if (em === 'bow') { eLean = 0.62 * ss(0.1, 0.9, et) * (1 - ss(1.4, 2.1, et)); ePitch = 0.25; } else if (em === 'dance') { eRoll = Math.sin(et * 6.3) * 0.13; ePitch = Math.abs(Math.sin(et * 6.3)) * 0.14 - 0.05; eYaw = Math.sin(et * 3.15) * 0.3; } else if (em === 'bang') { eLean = 0.12; ePitch = 0.12; } else if (em === 'kiss') { ePitch = -0.1; eLean = et > 0.8 ? 0.06 : 0; }
+    // A dance is done standing: a seated player gets up, steps behind the chair, and sits down again at the end or when the hands are needed.
+    if (em && DANCES[em] && (this.reachT > 0 || this.folT > 0 || this.line || this.drink)) this.emT = Math.max(this.emT, EMOTES[em] - 0.25);
+    const D = em && DANCES[em] ? step(em, et) : null; if (D) { eLean = D.lean; ePitch = D.pitch; eYaw = D.yaw; eRoll = D.roll; }
+    if (em === 'rage') { const h = Math.abs(Math.cos((et - 0.22) * Math.PI / 0.36)); eLean = 0.3 - 0.16 * h; ePitch = 0.2 - 0.3 * h; eYaw = Math.sin(et * 15) * 0.16; }
+    if (em === 'laugh') { eLean = 0.1 + Math.abs(Math.sin(et * 9)) * 0.05; ePitch = -0.34 + Math.sin(et * 18) * 0.05; } else if (em === 'facepalm') { ePitch = 0.36; eYaw = Math.sin(et * 5) * 0.16; } else if (em === 'bow') { eLean = 0.62 * ss(0.1, 0.9, et) * (1 - ss(1.4, 2.1, et)); ePitch = 0.25; } else if (em === 'bang') { eLean = 0.12; ePitch = 0.12; } else if (em === 'kiss') { ePitch = -0.1; eLean = et > 0.8 ? 0.06 : 0; }
     // The mouth: laughing and cheering open it, a voice in the call moves it, and a kiss, a puff or a sip draws the lips together.
     this.said += (this.talk * (0.62 + 0.38 * Math.sin(this.t * 17 + Math.sin(this.t * 7.3) * 2)) - this.said) * Math.min(1, dt * 20);
-    this.u.jaw.value = Math.max(em === 'laugh' ? e * (0.014 + 0.012 * Math.abs(Math.sin(et * 9))) : 0, this.cheerT > 0 ? 0.017 * Math.min(1, this.cheerT * 3) : 0, this.said > 0.03 ? this.said * 0.015 : 0);
+    this.u.jaw.value = Math.max(em === 'laugh' ? e * (0.014 + 0.012 * Math.abs(Math.sin(et * 9))) : 0, em === 'rage' ? e * (0.008 + 0.014 * Math.abs(Math.sin(et * 7))) : 0, this.cheerT > 0 ? 0.017 * Math.min(1, this.cheerT * 3) : 0, this.said > 0.03 ? this.said * 0.015 : 0);
     this.u.puck.value = Math.max(em === 'kiss' ? ss(0.2, 0.5, et) * (1 - ss(1.0, 1.35, et)) : 0, this.smoke && !this.smoke.over ? this.smoke.mouth * 0.55 : 0, this.drink ? this.drink.lift * 0.5 : 0, this.said > 0.03 ? Math.max(0, Math.sin(this.t * 5.1)) * 0.5 : 0);
     const grip = this.smoke && !this.smoke.over && this.smoke.end < 0 ? GRIP[this.smoke.kind]! : 0; this.u.grip.value += (grip - this.u.grip.value) * Math.min(1, dt * 10); if (grip === 0 && this.u.grip.value < 0.0003) this.u.grip.value = 0;
     const sm = this.smoke; if (sm && !sm.over) ePitch -= sm.head * 0.2;
     const dr = this.drink; if (dr) ePitch -= dr.tip * (dr.kind === 2 ? 0.5 : 0.22 + dr.angle * 0.12);
-    const B = this.bones, t = this.t, sitting = this.pose === 'sit' ? 1 : 0;
+    const B = this.bones, t = this.t, up = !!D && et < EMOTES[em!] - 0.5, sitting = this.pose === 'sit' && !up ? 1 : 0; this.off += ((up && this.pose === 'sit' ? 1 : 0) - this.off) * Math.min(1, dt * 5);
     this.blend += Math.sign(sitting - this.blend) * Math.min(Math.abs(sitting - this.blend), dt * 2.2);
     const s = this.blend * this.blend * (3 - 2 * this.blend), w = this.pose === 'walk' ? Math.min(1, this.speed / 1.2) : 0;
     this.phase += dt * (this.pose === 'walk' ? 2.2 + this.speed * 2.6 : 0);
@@ -315,10 +325,11 @@ ${VEINS}`)
     B[B_HIPS]!.position.set(Math.sin(ph) * 0.014 * w + (w || s ? 0 : Math.sin(t * 0.5) * 0.012), 0.95 - s * (0.95 - this.sit.seat - 0.105) - 0.012 * w + Math.abs(Math.sin(ph)) * 0.022 * w, 0);
     B[B_HIPS]!.quaternion.setFromEuler(e1.set(0, Math.sin(ph) * 0.09 * w, 0));
     const lean0 = s * 0.10 + w * 0.045 + (this.pose === 'dealer' ? 0.05 : 0) + this.reachLean(), ln = this.line && this.line.t < LINE_S ? this.line : null, K = ln?.k ?? 0, lean = ln ? lean0 + (ln.fit.lean - lean0) * K : lean0 + eLean * e;
-    if (em === 'dance') { B[B_HIPS]!.position.x += Math.sin(et * 6.3) * (s ? 0.012 : 0.05) * e; B[B_HIPS]!.position.y += Math.abs(Math.sin(et * 6.3)) * (s ? 0.006 : -0.018) * e; }
+    const dk = D ? e * (1 - s) : 0; if (D) { const c = Math.cos(D.spin), n = Math.sin(D.spin); B[B_HIPS]!.position.x += (D.x * c + D.z * n) * dk; B[B_HIPS]!.position.y += D.y * dk; B[B_HIPS]!.position.z += (D.z * c - D.x * n) * dk; B[B_HIPS]!.quaternion.setFromEuler(e1.set(0, (D.spin > Math.PI && e < 1 ? D.spin - Math.PI * 2 : D.spin) * dk + D.twist * dk, 0)); }
+    if (this.pose === 'sit') B[B_HIPS]!.position.z -= 0.56 * this.off;
     if (ln) B[B_HIPS]!.position.z = -ln.fit.slide * K;
     B[B_SPINE]!.quaternion.setFromEuler(e1.set(lean * 0.6 + br, -Math.sin(ph) * 0.05 * w, Math.sin(t * 0.5) * 0.008 - (ln ? (ln.x / 0.52) * K : 0) + eRoll * e));
-    B[B_CHEST]!.quaternion.setFromEuler(e1.set(lean * 0.4 + br, -Math.sin(ph) * 0.1 * w, 0));
+    B[B_CHEST]!.quaternion.setFromEuler(e1.set(lean * 0.4 + br, -Math.sin(ph) * 0.1 * w + (D ? D.chest * e : 0), 0));
     this.yaw += (THREE.MathUtils.clamp(this.headYaw + (w ? 0 : Math.sin(t * 0.37) * 0.10 * Math.sin(t * 0.11)), -1.25, 1.25) - this.yaw) * Math.min(1, dt * 7);
     this.pitch += (this.headPitch + s * 0.18 + (this.pose === 'dealer' ? 0.22 : 0) - lean0 * 0.8 - this.pitch) * Math.min(1, dt * 7);
     const pit = ln ? this.pitch + (ln.fit.neck - this.pitch) * K - ln.back * 0.42 : this.pitch + ePitch * (em ? e : 1), yw = this.yaw * (1 - K) * (1 - (sm ? sm.mouth * 0.7 : 0)) * (1 - (dr ? dr.lift : 0)) + eYaw * e;
@@ -333,6 +344,11 @@ ${VEINS}`)
       T.set(x * 0.13, -0.05, 1).normalize(); d1.lerp(T, s).normalize();
       T.set(x * 0.02, -1, L ? 0.12 : -0.02).normalize(); d2.lerp(T, s).normalize();
       const [th, sh, ft] = L ? [B_TH_L, B_SH_L, B_FT_L] : [B_TH_R, B_SH_R, B_FT_R];
+      if (D && dk > 0) { // the feet stay on the floor while the hips move over them
+        const J = B[th]!.position, K1 = B[sh]!.position, K2 = B[ft]!.position, f = D.feet[L ? 0 : 1], c = Math.cos(-D.twist), n = Math.sin(-D.twist), X = J.x + f[0]! - D.x, Z = J.z + f[2]! - D.z, l1 = K1.length(), l2 = K2.length();
+        v1.set(X * c + Z * n - J.x, -l1 - l2 + f[1]! - D.y, Z * c - X * n - J.z); const len = Math.min(v1.length(), (l1 + l2) * 0.998), dd = v1.normalize(), q = (l1 * l1 + len * len - l2 * l2) / (2 * l1 * len), p = v2.set(x * 0.12, 0, 1).addScaledVector(dd, -dd.z - x * 0.12 * dd.x).normalize();
+        v3.copy(dd).multiplyScalar(q).addScaledVector(p, Math.sqrt(Math.max(0, 1 - q * q))).normalize(); v4.copy(dd).multiplyScalar(len).addScaledVector(v3, -l1).normalize(); d1.lerp(v3, dk).normalize(); d2.lerp(v4, dk).normalize();
+      }
       this.limb(th, sh, DOWN, d1, d2);
       B[ft]!.quaternion.setFromUnitVectors(FWD, T.set(x * 0.12, sw * 0.12 * w - s * 0.16, 1).normalize()).premultiply(q1.copy(B[th]!.quaternion).multiply(B[sh]!.quaternion).invert());
     }
@@ -359,7 +375,8 @@ ${VEINS}`)
         else if (em === 'laugh') g(x * 0.1, -0.17, 0.2, x, -0.4, -0.3, -x, 0.05, 0.25, 0, 0, -1);
         else if (em === 'facepalm' && !L) { const h = this.toChest(this.inRoot(-0.012, 0.135, 0.105, v5.clone())); g(h.x - 0.055, h.y - 0.095, h.z + 0.055, -1, -0.7, 0.1, 0.42, 0.85, -0.3, 0, -0.1, -1); }
         else if (em === 'kiss' && !L) { const o = ss(0.75, 1.15, et); g(-0.07 - 0.05 * o, 0.19 + 0.02 * o, 0.21 + 0.24 * o, -1, -0.8, 0, 0.4 * (1 - o), 0.9 - 0.7 * o, -0.25 + 1.25 * o, 0, o, -1 + o); }
-        else if (em === 'dance') g(x * (0.27 + 0.03 * Math.sin(et * 6.3)), 0.12 + 0.17 * Math.sin(et * 6.3 + (L ? 0 : Math.PI)), 0.2, x, -0.6, -0.2, -x * 0.2, 1, 0.25, -x * 0.4, 0, 1);
+        else if (D) { const h = D.hands[L ? 0 : 1] as Parameters<typeof g>; g(...h); }
+        else if (em === 'rage') { const h = Math.abs(Math.cos((et - 0.22) * Math.PI / 0.36)) ** 0.7, y0 = s ? this.sit.table + 0.05 - chestY + 0.05 : -0.12; g(x * 0.17, y0 + 0.36 * h, 0.36 - 0.12 * h, x, -0.2, -0.5, -x * 0.1, 0.1 + 0.7 * h, 1, -x, -0.35, 0); } // both fists at once
         else if (em === 'bang' && !L) { const h = Math.abs(Math.cos(((et - 0.25) * Math.PI) / 0.42)) ** 0.8, y0 = s ? this.sit.table + 0.045 - chestY : -0.12; g(-0.2, y0 + 0.2 * h, 0.33, -1, -0.3, -0.4, 0.15, 0.1, 1, 0.7, -0.7, 0); }
         else if (em === 'bow' && !L) g(-0.03, -0.12, 0.2, -1, -0.4, -0.3, 1, 0.05, 0.2, 0, 0, -1);
       }
@@ -377,10 +394,10 @@ ${VEINS}`)
         c.updateWorldMatrix(true, false); c.worldToLocal(this.root.localToWorld(w1)); q3.setFromRotationMatrix(m1.extractRotation(this.root.matrixWorld)); q2.setFromRotationMatrix(m1.extractRotation(c.matrixWorld)).invert().multiply(q3); T.lerp(w1, a); F.lerp(f1.applyQuaternion(q2), a); N.lerp(n1.applyQuaternion(q2), a); P.lerp(f1.set(x * 0.9, -0.5, -0.35).applyQuaternion(q2), a); }
       }
       if (!L && dr && !ln) this.drinkHand(dr, T, P, F, N, s);
-      if (L && sm && !sm.over && !ln) this.smokeHand(sm, T, P, F, N, s, em === 'clap' || em === 'dance' || em === 'laugh' ? 1 - e : 1);
+      if (L && sm && !sm.over && !ln) this.smokeHand(sm, T, P, F, N, s, em === 'clap' || D || em === 'rage' || em === 'laugh' ? 1 - e : 1);
       this.arm(L, T, P, F, N);
     }
-    if (em === 'clap' || em === 'bang') { const n = em === 'clap' ? Math.floor((et * 9) / Math.PI) : Math.floor((et - 0.04) / 0.42); if (n > this.emN && et < EMOTES[em] - 0.3) { this.emN = n; this.onEm(n); } }
+    if (em && (em === 'clap' || em === 'bang' || em === 'rage' || D)) { const n = em === 'clap' ? Math.floor((et * 9) / Math.PI) : D ? Math.floor((et * DANCES[em]!) / 60) : em === 'rage' ? Math.floor((et - 0.04) / 0.36) : Math.floor((et - 0.04) / 0.42); if (n > this.emN && et < EMOTES[em] - 0.3) { this.emN = n; this.onEm(n); } }
     // Blinking: for a moment the eyeballs take the colour of the lids.
     this.blink -= dt;
     const shut = this.blink < 0.11;
