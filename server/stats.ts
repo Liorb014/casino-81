@@ -16,7 +16,7 @@ function memory() {
 }
 
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
-/** Without a key of its own, this server asks the one that serves the activity page (STATS_FROM) whether a key is the owner's, and remembers the answer for a while. Nothing is stored but a hash in memory. */
+/** Without a key of its own, this server asks OilToFly, which has it (STATS_FROM), whether a key is the owner's, and remembers the answer for a while. Nothing is stored but a hash in memory. */
 export class Gate {
   private known = new Map<string, { ok: boolean; until: number }>(); private asked: number[] = [];
   constructor(private from: string, private ask: (url: string, authorization: string) => Promise<number> = async (u, a) => (await fetch(u, { headers: { authorization: a }, redirect: 'error', signal: AbortSignal.timeout(20_000) })).status) {}
@@ -30,7 +30,7 @@ export class Gate {
 
 export class Stats {
   private last = 'rooms=0 players=0'; private lastPlayerAt: number | null = null; private readonly startedAt = Date.now(); private here = new Map<string, number>();
-  constructor(private casino: Casino, private gate: Gate | null = process.env['STATS_FROM'] || process.env['RENDER'] ? new Gate(process.env['STATS_FROM'] ?? 'https://oiltofly.onrender.com/stats') : null) {}
+  constructor(private casino: Casino, private gate: Gate | null = process.env['STATS_FROM'] || process.env['RENDER'] ? new Gate(process.env['STATS_FROM'] ?? 'https://oiltofly-qgyt.onrender.com/stats') : null) {}
   /** Players: signed in and connected. Rooms: tables with at least one of them. Bots: rounds a bot is finishing for somebody who left. Visitors: people at the sign-in page. */
   now() {
     let players = 0, bots = 0; const rooms = new Set<number>(); for (const p of this.casino.players.values()) { if (p.bot >= 0) bots++; if (!p.conn) continue; players++; if (p.table) rooms.add(p.table.id); }
