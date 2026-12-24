@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { EntryLog, type EntryLogOptions } from './entries.ts';
+import { loadingFiles } from './loading.ts';
 import { isOurProof, makeProof } from './proof.ts';
 import { Stats } from './stats.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -33,6 +34,10 @@ export function createApp({ store, dist, rng, tickMs = 60, entries: entryOptions
     walk(dist); const page = files.get('/index.html'); if (page) casino.version = createHash('sha256').update(page.body).digest('hex').slice(0, 12);
   }
 
+  const loading = loadingFiles();
+  files.set('/loading.html', { body: loading.page, gz: gzipSync(loading.page, { level: 9 }), type: TYPES['.html']! });
+  files.set('/sw.js', { body: loading.worker, gz: gzipSync(loading.worker, { level: 9 }), type: TYPES['.js']! });
+
   const ipOf = (req: IncomingMessage) => String(req.headers['x-forwarded-for'] ?? '').split(',')[0]!.trim() || req.socket.remoteAddress || '';
   /** Only the game's own pages may call the server with somebody's cookie. */
   const sameSite = (req: IncomingMessage) => {
@@ -54,7 +59,7 @@ export function createApp({ store, dist, rng, tickMs = 60, entries: entryOptions
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     if (path === '/api/stats') { const a = await stats.answer(req.method, req.headers.authorization); res.writeHead(a.status, a.headers); res.end(a.body); return; }
     if (path === '/api/entry-proof') { res.writeHead(isOurProof(new URL(req.url!, 'http://localhost').searchParams.get('proof')) ? 204 : 404, { 'cache-control': 'no-store' }); res.end(); return; }
-    if (path === '/api/health') return json(res, 200, { ok: true, online: casino.online(), tables: casino.tables.size });
+    if (path === '/api/health') return json(res, 200, { ok: true, online: casino.online(), tables: casino.tables.size }, { 'access-control-allow-origin': '*' }); // the loading page asks from its own address
     if (path === '/api/me' && req.method === 'GET') {
       const u = await auth.who(cookie(req));
       return json(res, 200, { user: u ? { name: u.name, chips: u.chips } : null });
@@ -82,6 +87,7 @@ export function createApp({ store, dist, rng, tickMs = 60, entries: entryOptions
   }
 
   const server = createServer((req, res) => {
+    res.setHeader('x-game', 'casino-81'); // tells loading/sw.js that the game itself answered, not the host's waking page
     const path = decodeURIComponent((req.url ?? '/').split('?')[0]!.replace(/%(?![0-9a-f]{2})/gi, ''));
     if (path.startsWith('/api/')) {
       api(req, res, path).catch((e) => {

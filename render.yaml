@@ -13,3 +13,14 @@ services:
     envVars:
       - key: DATABASE_URL # Postgres (Neon) with the accounts
         sync: false
+  # The loading page in front of the game (loading/): free, always up, and rebuilt only when it changes.
+  - type: web
+    name: play-casino-81
+    runtime: static
+    branch: main
+    rootDir: loading/site
+    staticPublishPath: .
+    buildCommand: echo "nothing to build"
+    buildFilter:
+      paths:
+        - loading/site/**

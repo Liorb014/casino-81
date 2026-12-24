@@ -13,6 +13,10 @@
 <link rel="manifest" href="/app.webmanifest">
 <link rel="icon" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script>
+  // Keeps the loading page in the browser, to show while a sleeping server wakes up (loading/).
+  if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+</script>
 </head>
 <body>
 <canvas id="gl"></canvas>

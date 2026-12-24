@@ -43,7 +43,14 @@ With `DATABASE_URL` set, accounts live in Postgres. The tables are made on the f
 
 ## Put it online
 
-`render.yaml` describes the service. It needs `DATABASE_URL`. On Render's free plan the server sleeps after 15 minutes with nobody in, and the next visitor waits about a minute.
+`render.yaml` describes the service. It needs `DATABASE_URL`.
+
+**The loading page.** A free server sleeps after 15 minutes with nobody in, and the next visitor waits up to a minute. `loading/site/index.html` is what they see meanwhile, instead of the host's page: one file, in the game's look, in Hebrew and English. It asks `/api/health` every 2.5 seconds, opens the game by itself the moment it answers, and offers **Try again** after 75 seconds. It is shown in two places:
+
+- **At the game's own address**, by the service worker `loading/sw.js` (served as `/sw.js`), in every browser that has been in the game before. It steps in only when the server doesn't answer as the game: the game marks its answers with `X-Game`.
+- **At `https://play-casino-81.onrender.com`**, a free static site that is always up, so it also covers someone's first visit. It wakes the game and hands over to `https://casino-81.onrender.com`, with everything after the `?`.
+
+A first visit straight to `https://casino-81.onrender.com` while it sleeps still gets the host's page: nothing of ours is running then.
 
 On an iPhone: open the address in Safari, Share, Add to Home Screen. On Android: the APK from `android/build.sh`, or Install app in Chrome's menu.
 
