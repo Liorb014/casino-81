@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { FACE_FROM, LINE_END, LINE_S, LineShow, RED_FROM, grains, powderMat, type Fit, type Spot } from './line.ts';
 import { BEHIND } from '../../shared/layout.ts';
 import { hips } from './hips.ts';
+import type { Wall } from './space.ts';
 import { GRIP, HOLD, INSET, SmokeShow, ss, type Tray } from './smoke.ts';
 import { DrinkShow } from './drink.ts';
 import { grow, shade, type Grown } from './beard.ts';
@@ -351,7 +352,7 @@ if (skW > .5) { vec3 li = reflectedLight.directDiffuse / max(diffuseColor.rgb, v
   /** Puts the glass where it is now, and the right hand around it. */
   private drinkHand(d: DrinkShow, T: THREE.Vector3, P: THREE.Vector3, F: THREE.Vector3, N: THREE.Vector3, sit: number) {
     const seat = sit > 0.5 && this.tray, s = d.size, g = d.root, base = new THREE.Vector3(), lift = d.lift, a = d.angle, stand = !seat;
-    if (seat) base.set(-seat.x, seat.y, seat.z + 0.01); else base.set(-0.2, 1.06, 0.33);
+    if (seat) base.set(-seat.x, seat.y, seat.z + 0.01); else { base.set(-0.2, 1.06, 0.33); for (const w of this.walls.values()) { const o = w.x * base.x + w.z * base.z - (w.d - 0.13); if (o > 0) { base.x -= w.x * o * w.k; base.z -= w.z * o * w.k; } } }
     const lip = this.inRoot(0, 0.031, 0.125, new THREE.Vector3()), fwd = this.inRoot(0, 0.031, 1.125, new THREE.Vector3()).sub(lip).normalize(), up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3().crossVectors(up, fwd).normalize(); fwd.crossVectors(side, up);
     const ax = up.clone().multiplyScalar(Math.cos(a)).addScaledVector(fwd, -Math.sin(a)), p = up.clone().multiplyScalar(-Math.sin(a)).addScaledVector(fwd, -Math.cos(a)), top = lip.clone().addScaledVector(p, -s.r * 0.95).addScaledVector(fwd, 0.004), low = top.addScaledVector(ax, -s.h);
     base.lerp(low, lift); base.y += Math.sin(Math.min(1, lift) * Math.PI) * 0.03; g.position.copy(base); g.quaternion.setFromUnitVectors(v1.set(0, 1, 0), v2.set(0, 1, 0).lerp(ax, lift).normalize());
@@ -411,6 +412,20 @@ if (skW > .5) { vec3 li = reflectedLight.directDiffuse / max(diffuseColor.rgb, v
   private paint() { const p = palette(this.look, this.kind); this.u.red.value = this.red ? 1 : 0; this.u.pal.value = p; }
   dispose() { this.stopLine(); this.smoke?.dispose(); this.smoke = null; this.drink?.dispose(); this.drink = null; this.mat.dispose(); this.hi.skeleton.dispose(); }
 
+  /** The walls of this person's own space, by whom they are between, and the same walls in the chest's space for this moment. */
+  walls = new Map<number, Wall>(); /** Has only just come into sight. */ get fresh() { return this.t < 0.6; } private inner: { n: THREE.Vector3; d: number }[] = [];
+  private findWalls() {
+    this.inner.length = 0; if (!this.walls.size) return; const c = this.bones[B_CHEST]!; c.updateWorldMatrix(true, false); m1.copy(this.root.matrixWorld).invert().multiply(c.matrixWorld); const o = v1.setFromMatrixPosition(m1), k = this.tall; m2.extractRotation(m1).transpose();
+    for (const w of this.walls.values()) { const n = new THREE.Vector3(w.x, 0, w.z), d = (w.d + (1 - w.k) * 0.6 - n.dot(o)) / k; if (d < 0.95) this.inner.push({ n: n.applyMatrix4(m2), d }); }
+  }
+  /** Keeps a hand on this side of the walls: first the fingers turn away, then the hand gives way. `held`: how far a cigarette sticks out behind the hand. */
+  private stay(T: THREE.Vector3, F: THREE.Vector3, N: THREE.Vector3, long: number, held: number) {
+    F.normalize(); for (let i = 0; i < 2; i++) for (const { n, d } of this.inner) {
+      const wrist = n.dot(T) - (d - 0.055); if (wrist > 0) T.addScaledVector(n, -wrist);
+      const tip = n.dot(T) + n.dot(F) * long - (d - 0.04); if (tip > 0) { F.addScaledVector(n, -Math.min(tip / long, Math.max(0, n.dot(F)) + 0.25)).normalize(); const more = n.dot(T) + n.dot(F) * long - (d - 0.04); if (more > 0) T.addScaledVector(n, -more); }
+      if (held) { const end = n.dot(T) + n.dot(F) * 0.108 - n.dot(N) * held - (d - 0.015); if (end > 0) T.addScaledVector(n, -end); }
+    }
+  }
   private limb(a: number, b: number, rest: THREE.Vector3, d1: THREE.Vector3, d2: THREE.Vector3, restB = rest) {
     const A = this.bones[a]!, B = this.bones[b]!;
     A.quaternion.setFromUnitVectors(rest, d1);
@@ -424,6 +439,10 @@ if (skW > .5) { vec3 li = reflectedLight.directDiffuse / max(diffuseColor.rgb, v
     d.normalize();
     const c = (l1 * l1 + len * len - l2 * l2) / (2 * l1 * len), s = Math.sqrt(Math.max(0, 1 - c * c));
     const p = v2.copy(pole).addScaledVector(d, -pole.dot(d)).normalize();
+    for (const w of this.inner) { // an elbow that would go through a wall comes down and in, no more than it has to
+      const room = w.d - 0.06 - w.n.dot(S) - w.n.dot(d) * c * l1, out = (q: THREE.Vector3) => w.n.dot(q) * s * l1 - room; if (out(p) <= 0) continue;
+      const low = v5.copy(w.n).multiplyScalar(-0.9); low.y -= 0.8; low.addScaledVector(d, -low.dot(d)).normalize(); let a0 = 0, a1 = 1; for (let i = 0; i < 6; i++) { const m = (a0 + a1) / 2; if (out(v4.copy(p).lerp(low, m).normalize()) > 0) a0 = m; else a1 = m; } p.lerp(low, a1).normalize();
+    }
     const d1 = v3.copy(d).multiplyScalar(c).addScaledVector(p, s).normalize();
     const d2 = v4.copy(d).multiplyScalar(len).addScaledVector(d1, -l1).normalize();
     this.limb(a, b, left ? REST_L : REST_R, d1, d2);
@@ -444,7 +463,11 @@ if (skW > .5) { vec3 li = reflectedLight.directDiffuse / max(diffuseColor.rgb, v
     // A dance is done standing: a seated player gets up, steps behind the chair, and sits down again at the end or when the hands are needed.
     if (em && DANCES[em] && (this.reachT > 0 || this.folT > 0 || this.line || (this.drink && (this.pose === 'sit' && this.tray ? this.drink.busy : true)))) { this.emT = Math.max(this.emT, EMOTES[em] - (late ? 0 : 0.25)); this.hurry = true; } else if (!this.way) this.hurry = false;
     const out = this.pose === 'sit' && (this.rising || (!!em && !!DANCES[em] && et > 0 && et < EMOTES[em])); this.way = out ? Math.min(WAY, this.way + dt * (this.rising ? 1.7 : 1)) : Math.max(0, this.way - dt * (this.hurry ? 1.9 : 1.1)); if (this.pose !== 'sit' && this.way) { this.way = 0; this.left = 1; } /* left the table in the middle of a dance: walks on from there */ const W = this.way, rise = ss(0.66, 1.06, W); if (em && DANCES[em] && this.pose === 'sit') e *= ss(1.1, WAY, W);
-    const D = em && DANCES[em] ? step(em, et) : null; if (D) { eLean = D.lean; ePitch = D.pitch; eYaw = D.yaw; eRoll = D.roll; }
+    const D = em && DANCES[em] ? step(em, Math.max(0, et)) : null; if (D && this.walls.size) { // with somebody very close the body sways and steps less to the sides
+      let k = 1; for (const w of this.walls.values()) { const f = this.floor(v1), r = this.root, x = f.x - r.position.x, z = f.z - r.position.z, c = Math.cos(r.rotation.y), s = Math.sin(r.rotation.y); k = Math.min(k, 1 - w.k * (1 - Math.max(0.15, Math.min(1, (w.d - w.x * (x * c - z * s) - w.z * (x * s + z * c) - 0.3) / 0.12)))); }
+      const less = D.x * (1 - k); D.x *= k; D.z *= k; D.roll *= 0.4 + 0.6 * k; if (em === 'dance') for (const f of D.feet) f[0]! -= less;
+    }
+    if (D) { eLean = D.lean; ePitch = D.pitch; eYaw = D.yaw; eRoll = D.roll; }
     if (em === 'rage') { const h = Math.abs(Math.cos((et - 0.22) * Math.PI / 0.36)); eLean = 0.3 - 0.16 * h; ePitch = 0.2 - 0.3 * h; eYaw = Math.sin(et * 15) * 0.16; }
     if (em === 'laugh') { eLean = 0.1 + Math.abs(Math.sin(et * 9)) * 0.05; ePitch = -0.34 + Math.sin(et * 18) * 0.05; } else if (em === 'facepalm') { ePitch = 0.36; eYaw = Math.sin(et * 5) * 0.16; } else if (em === 'bow') { eLean = 0.62 * ss(0.1, 0.9, et) * (1 - ss(1.4, 2.1, et)); ePitch = 0.25; } else if (em === 'bang') { eLean = 0.12; ePitch = 0.12; } else if (em === 'kiss') { ePitch = -0.1; eLean = et > 0.8 ? 0.06 : 0; }
     // The mouth: laughing and cheering open it, a voice in the call moves it, and a kiss, a puff or a sip draws the lips together.
@@ -509,6 +532,7 @@ if (skW > .5) { vec3 li = reflectedLight.directDiffuse / max(diffuseColor.rgb, v
     const wide = (this.look.body ? 0.155 : 0.185) + [0, -0.008, 0.018, 0.05][this.look.build]!, chestY = 1.28 + (B[B_HIPS]!.position.y - 0.95 * H1), /** A place on the table, for a chest that is higher or lower than usual. */ felt = (v: THREE.Vector3) => { v.y += (1 - H1) * 0.33; return v.multiplyScalar(1 / H1); };
     const cheer = this.cheerT > 0 ? Math.min(1, this.cheerT * 3, (1.8 - this.cheerT) * 5) : 0;
     if (this.cheerT > 0) this.cheerT -= dt;
+    this.findWalls();
     for (const L of [true, false]) {
       const x = L ? 1 : -1, sw = -Math.sin(ph + (L ? 0 : Math.PI));
       T.set(x * (wide + 0.065), -0.36 + Math.abs(sw) * 0.04 * w, 0.03 + sw * 0.2 * w); P.set(x * 0.35, 0, -1);
@@ -548,6 +572,7 @@ if (skW > .5) { vec3 li = reflectedLight.directDiffuse / max(diffuseColor.rgb, v
       }
       if (!L && dr && !ln) this.drinkHand(dr, T, P, F, N, this.pose === 'sit' && this.blend > 0.5 ? 1 : 0);
       if (L && sm && !sm.over && !ln) this.smokeHand(sm, T, P, F, N, s, em === 'clap' || D || (em === 'rage' && hits(true)) || (em === 'bang' && hits(true)) || em === 'laugh' ? 1 - e : 1);
+      if (this.inner.length) this.stay(T, F, N, (L ? this.u.fist.value.x : this.u.fist.value.z) > 0.5 ? 0.1 : 0.175, L && sm && !sm.over ? (sm.kind === 2 ? 0.09 : 0.063) : 0);
       this.arm(L, T, P, F, N);
     }
     if (em && (em === 'clap' || em === 'bang' || em === 'rage' || D)) { const n = em === 'clap' ? Math.floor((et * 9) / Math.PI) : D ? Math.floor((et * DANCES[em]!) / 60) : em === 'rage' ? Math.floor((et - 0.04) / 0.36) : Math.floor((et - 0.04) / 0.42); if (n > this.emN && et < EMOTES[em] - 0.3) { this.emN = n; this.onEm(n); } }

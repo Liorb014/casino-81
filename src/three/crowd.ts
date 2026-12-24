@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SEATS, STANDS, danceShift, freeSide, besideChair, tablePose, toWorld, type Game } from '../../shared/layout.ts';
+import { SEATS, STANDS, danceShift, freeSide, sideRoom, besideChair, tablePose, toWorld, type Game } from '../../shared/layout.ts';
 import { route, type Standing } from '../../shared/route.ts';
 import { t } from '../i18n.ts';
 import { settings } from '../settings.ts';
@@ -8,6 +8,7 @@ import type { Spot } from './line.ts';
 import { DANCES, DiscoBall } from './dance.ts';
 import { EMOTES, type Emote } from '../../shared/emotes.ts';
 import { FloatEmoji } from './emoji.ts';
+import { giveRoom, makeWay } from './space.ts';
 import type { Pub } from '../net.ts';
 import { Person } from './people.ts';
 import { dropLabel, label } from './textures.ts';
@@ -34,7 +35,7 @@ export class Crowd {
       else if (!m.table && !me) { b.tx = m.x; b.tz = m.z; b.try = m.ry; }
     }
     if (m.line && settings.lines && !b.path.length) { const T = m.table ? this.tableOf(m.table) : undefined; b.p.startLine(m.line / 1000, T && m.seat >= 0 ? EDGE[T.game] : EDGE.none, !!m.bare, (n) => { if (me || b!.p.root.position.distanceTo(this.ear) < 4) sound[n](); }); } else if (!m.line) b.p.stopLine();
-    const T = m.table && m.seat >= 0 ? this.tableOf(m.table) : undefined; b.p.tray = T ? (T.game === 'slots' ? { x: 0.32, y: 0.93, z: 0.5 } : { x: 0.34, y: 0.932, z: T.game === 'poker' ? 0.5 : 0.52 }) : null;
+    const T = m.table && m.seat >= 0 ? this.tableOf(m.table) : undefined; b.p.tray = T ? (T.game === 'slots' ? { x: 0.32, y: 0.93, z: 0.5 } : { x: sideRoom(T.game, m.seat, 0.52), y: 0.932, z: T.game === 'poker' ? 0.5 : 0.52 }) : null;
     if (m.smoke && settings.smoke) { const near = () => me || b!.p.root.position.distanceTo(this.ear) < 4; b.p.setSmoke(m.smoke[0], m.smoke[1] / 1000, m.smoke[2] / 1000, m.smoke[3] / 1000, (n) => { if (near()) sound[n](); }); } else b.p.endSmoke();
     if (m.drink && settings.drink) { const near = () => me || b!.p.root.position.distanceTo(this.ear) < 4; b.p.setDrink(m.drink[0], m.drink[1] / 1000, m.drink[2], m.drink[3] / 1000, (n) => { if (near()) sound[n](); }); } else b.p.endDrink();
     const k = m.name + m.mode + m.away; if (k !== b.key) { b.key = k; dropLabel(b.tag); b.tag = label([{ s: m.name + (m.away ? t(' · מתחבר מחדש') : m.mode === 'float' ? t(' · משוטט') : ''), size: 40, color: m.away ? '#aaa' : '#fff' }], { h: 0.13 }); b.tag.visible = false; this.root.add(b.tag); }
@@ -90,6 +91,7 @@ export class Crowd {
 
   update(dt: number, cam: THREE.Vector3, me: number, meMoves: boolean, frustum: THREE.Frustum, close: number, clear: boolean) {
     const near = [...this.all.values()].map((b) => ({ b, d: Math.hypot(b.p.root.position.x - cam.x, b.p.root.position.z - cam.z) })).sort((a, b) => a.d - b.d), sp = new THREE.Sphere(new THREE.Vector3(), 1.3);
+    giveRoom(near.filter((q) => q.d < 22).slice(0, 40).map(({ b }) => ({ id: b.pub.id, p: b.p })), dt);
     const dancers = near.filter(({ b }) => b.pub.table && b.p.up && !b.off).map(({ b }) => ({ b, at: b.p.floor(new THREE.Vector3()) }));
     near.forEach(({ b, d }, i) => {
       const r = b.p.root, isMe = b.pub.id === me; let speed = 0, face = b.try;
@@ -105,8 +107,10 @@ export class Crowd {
       }
       // Whoever stands where somebody gets up to dance makes room: a step away from the table, and back when the dance is over.
       const own = isMe && !b.pub.table; let ax = 0, az = 0; if (dancers.length && !own && !b.path.length && !(b.pub.table && b.pub.seat >= 0)) for (const q of dancers) {
-        const x = r.position.x - b.aside.x, z = r.position.z - b.aside.y, y = q.b.p.root.rotation.y, ox = -Math.sin(y), oz = -Math.cos(y), dx = x - q.at.x, dz = z - q.at.z, deep = dx * ox + dz * oz, wide = dx * oz - dz * ox; if (Math.abs(wide) < 0.72 && deep > -0.6 && deep < 0.85) { const k = 0.85 - deep; ax += ox * k; az += oz * k; }
+        const [x, z] = makeWay(r.position.x - b.aside.x, r.position.z - b.aside.y, q.at, q.b.p.root.rotation.y); ax += x; az += z;
       }
+      // Nobody stands in somebody else: of two who stand together, the one who came later moves a little.
+      if (!isMe && !b.pub.table && !b.path.length && !b.off) for (const { b: o } of near) { if (o === b || o.p.pose === 'sit' || o.path.length || (o.pub.id > b.pub.id && o.pub.id !== me && !o.pub.table)) continue; const q = o.p.root.position; let dx = r.position.x - b.aside.x - q.x, dz = r.position.z - b.aside.y - q.z, l = Math.hypot(dx, dz); if (l > 0.76) continue; if (l < 0.05) { dx = Math.cos(b.pub.id); dz = Math.sin(b.pub.id); l = 1; } ax += (dx / l) * (0.76 - Math.min(l, 0.76)); az += (dz / l) * (0.76 - Math.min(l, 0.76)); }
       // Two people on the same way keep apart: whoever came later steps a little to the side.
       if (b.path.length && !b.off) for (const { b: o } of near) { if (o === b || o.p.pose === 'sit' || (o.path.length && o.pub.id > b.pub.id)) continue; const q = o.p.root.position; let dx = r.position.x - b.aside.x - q.x, dz = r.position.z - b.aside.y - q.z, l = Math.hypot(dx, dz); if (l > 0.6) continue; if (l < 0.05) { dx = Math.cos(b.pub.id); dz = Math.sin(b.pub.id); l = 1; } ax += (dx / l) * (0.6 - Math.min(l, 0.6)); az += (dz / l) * (0.6 - Math.min(l, 0.6)); }
       if (ax || az || b.aside.x || b.aside.y) { const l = Math.hypot(ax - b.aside.x, az - b.aside.y), k = l < 0.004 ? 1 : Math.min(1, (Math.max(1.1, l * 3) * dt) / l), x = (ax - b.aside.x) * k, z = (az - b.aside.y) * k; b.aside.x += x; b.aside.y += z; r.position.x += x; r.position.z += z; if (dt > 0) speed = Math.max(speed, Math.min(1.6, Math.hypot(x, z) / dt)); }

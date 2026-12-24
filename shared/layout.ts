@@ -114,6 +114,12 @@ export const danceShift = (game: Game, seat: number) => (game === 'roulette' ? (
 export const BEHIND = 0.71;
 /** The place on the floor, in the table's own space, from which a chair is taken. */
 export function besideChair(game: Game, seat: number): Pose { const s = SEATS[game][seat]!, a = danceShift(game, seat); return { x: s.x - Math.sin(s.ry) * BEHIND + Math.cos(s.ry) * a, z: s.z - Math.cos(s.ry) * BEHIND - Math.sin(s.ry) * a, ry: s.ry }; }
+/** How far to the side of a player a glass and an ashtray may stand on the table, `deep` metres in front of them, without being in a neighbour's way. */
+export function sideRoom(game: Game, seat: number, deep: number): number {
+  const s = SEATS[game][seat]!, fx = Math.sin(s.ry), fz = Math.cos(s.ry); let best = 0.34;
+  SEATS[game].forEach((o, i) => { if (i === seat) return; const dx = o.x - s.x, dz = o.z - s.z, l = Math.hypot(dx, dz), across = Math.abs(dx * fz - dz * fx) / l; if (l > 1.6 || across < 0.2) return; best = Math.min(best, (l / 2 - ((dx * fx + dz * fz) / l) * deep) / across - 0.1); });
+  return Math.max(0.19, best);
+}
 /** Places to stand behind the chairs, for people who only bet on other people's hands. */
 export const STANDS: Pose[] = arc(6, 2.72, BJ.cz, 21).map((p) => p);
 export const DEALER: Record<Game, Pose> = {

@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { GAMES, SEATS, besideChair, freeSide } from '../shared/layout.ts';
+import { GAMES, SEATS, besideChair, freeSide, sideRoom } from '../shared/layout.ts';
+import { makeWay } from '../src/three/space.ts';
 import { hips, withThigh, type Skin } from '../src/three/hips.ts';
 
 
@@ -18,4 +19,11 @@ test('the cloth at the hips is cut without gaps and bends along the groin', () =
   for (const [e, c] of sides) if (c === 1) { const [p, q] = e.split(',').map(Number), edge = (j: number, v: number) => Math.abs(h.pos[p! * 3 + j]! - v) < 1e-5 && Math.abs(h.pos[q! * 3 + j]! - v) < 1e-5; expect(edge(0, 0.02) || edge(0, 0.16) || edge(1, 0.7) || edge(1, 0.98), e).toBe(true); }
   expect(h.solid).toBe(h.idx.length); for (let i = 0; i < h.reg.length; i++) expect(h.bw[i * 4]! + h.bw[i * 4 + 1]! + h.bw[i * 4 + 2]! + h.bw[i * 4 + 3]!).toBe(255);
   expect(withThigh(0.1, 0.7, 0.09)).toBe(1); expect(withThigh(0.1, 1.02, 0.09)).toBe(0); expect(withThigh(0.1, 0.9, 0.09)).toBe(withThigh(-0.1, 0.9, 0.09));
+});
+
+test('a glass and an ashtray stand on their own side of the table', () => {
+  for (const g of GAMES) SEATS[g].forEach((s, i) => { const x = sideRoom(g, i, 0.52); expect(x).toBeGreaterThanOrEqual(0.19); expect(x).toBeLessThanOrEqual(0.34); const at = (q: typeof s, side: number, k: number) => ({ x: q.x + Math.sin(q.ry) * 0.52 + Math.cos(q.ry) * side * k, z: q.z + Math.cos(q.ry) * 0.52 - Math.sin(q.ry) * side * k }); const glass = at(s, -1, x); SEATS[g].forEach((o, j) => { if (j === i) return; const tray = at(o, 1, sideRoom(g, j, 0.52)); expect(Math.hypot(glass.x - tray.x, glass.z - tray.z), `${g} ${i} ${j}`).toBeGreaterThan(0.1); }); });
+});
+test('people behind a chair make way for its dancer, and nobody else moves', () => {
+  expect(makeWay(0, -0.5, { x: 0, z: 0 }, 0)).toEqual([-0, -0.35]); expect(makeWay(1, -0.5, { x: 0, z: 0 }, 0)).toEqual([0, 0]); expect(makeWay(0, -1, { x: 0, z: 0 }, 0)).toEqual([0, 0]);
 });
