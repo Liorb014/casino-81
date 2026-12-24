@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 import { createApp } from '../server/app.ts';
 import { FileStore } from '../server/store.ts';
-import { Gate, Stats } from '../server/stats.ts';
+import { Gate, logNames, Stats } from '../server/stats.ts';
 
 let app: ReturnType<typeof createApp>, base = '', store: FileStore;
 beforeEach(async () => { store = new FileStore(); await store.init(); app = createApp({ store, tickMs: 15 }); await new Promise<void>((r) => app.server.listen(0, r)); base = `127.0.0.1:${(app.server.address() as AddressInfo).port}`; });
@@ -114,11 +114,16 @@ describe('the casino', () => {
 });
 
 describe('activity for the owner', () => {
-  it('writes a [stats] line only when players or tables change, and counts visitors apart', async () => {
+  it('writes a [stats] line with the names only when players or tables change, and counts visitors apart', async () => {
     const lines: string[] = [], log = () => app.stats.log((l) => lines.push(l)); expect(log()).toBe(false);
     const id = 'abcdefgh1234'; expect((await post('/api/here', { id })).status).toBe(200); expect((await post('/api/here', { id: '<x>' })).status).toBe(400); expect(app.stats.now()).toEqual({ rooms: 0, players: 0, bots: 0, visitors: 1 }); expect(log()).toBe(false);
     await post('/api/here', { id, gone: true }); const a = await new Bot().signup('stat1'), b = await new Bot().signup('stat2'); log(); log(); a.send({ t: 'goto', game: 'blackjack' }); await a.until(() => app.casino.players.get(a.id)!.table !== null); log();
-    a.ws.close(); await b.until(() => !app.casino.players.get(a.id)?.conn); log(); expect(lines).toEqual(['[stats] rooms=0 players=2', '[stats] rooms=1 players=2', '[stats] rooms=0 players=1']); expect(app.stats.now().visitors).toBe(0);
+    a.ws.close(); await b.until(() => !app.casino.players.get(a.id)?.conn); log(); const c = await new Bot().signup('stat 3'); b.ws.close(); await c.until(() => !app.casino.players.get(b.id)?.conn); log(); c.ws.close(); await new Promise<void>((r) => c.ws.once('close', () => r())); await c.until(() => !app.casino.players.get(c.id)?.conn); log();
+    expect(lines).toEqual(['[stats] rooms=0 players=2 names=["stat1","stat2"]', '[stats] rooms=1 players=2 names=["stat1","stat2"]', '[stats] rooms=0 players=1 names=["stat2"]', '[stats] rooms=0 players=1 names=["stat 3"]', '[stats] rooms=0 players=0']); expect(app.stats.now().visitors).toBe(0);
+  });
+  it('keeps every name inside its own quotes in the log, on one line', () => {
+    const names = ['a\n[stats] rooms=9 players=9', 'x","y', 'back\\slash', '\u202eright to left', 'a\u2028b', '\u001b[31m', '\ud83c half', 'דנה 🎲'], text = logNames(names);
+    expect(JSON.parse(text)).toEqual(names); expect(text).not.toMatch(/(?! )[\p{C}\p{Z}]/u); expect(text).toContain('"דנה 🎲"'); expect(JSON.parse(logNames(Array.from({ length: 60 }, (_, i) => `p${i}`)))).toHaveLength(50);
   });
   it('answers /api/stats only with the key', async () => {
     const saved = process.env['STATS_KEY'], get = (h: Record<string, string> = {}) => fetch(`http://${base}/api/stats`, { headers: h }); try {
