@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { GAMES, SEATS, entrance, STANDS, WINGS, aisleOf, tablePose, toWorld, walkable, type Game, type Pose } from '../shared/layout.ts';
+import { GAMES, SEATS, entrance, STANDS, WINGS, aisleOf, besideChair, tablePose, toWorld, walkable, type Game, type Pose } from '../shared/layout.ts';
 import { cleanLook, type Look } from '../shared/look.ts';
 import { BEER_MS, EMOJI, EMOTES, SHOT_MS, SIPS, SMOKE_MS } from '../shared/emotes.ts';
 import type { Store, User } from './store.ts';
@@ -210,6 +210,11 @@ export class Casino implements Bank {
     const s = p.seat >= 0 ? SEATS[p.table.game][p.seat]! : STANDS[p.stand]!;
     return toWorld(tablePose(p.table.game, p.table.idx), s.x, s.z, s.ry);
   }
+  /** The free chair closest to where the player stands. */
+  private nearest(t: Table, p: Player): number | undefined {
+    const tp = tablePose(t.game, t.idx), far = (i: number) => { const s = besideChair(t.game, i), w = toWorld(tp, s.x, s.z); return Math.hypot(w.x - p.x, w.z - p.z); };
+    return t.seats.map((_, i) => i).filter((i) => t.seatFree(i)).sort((a, b) => far(a) - far(b))[0];
+  }
   private goTo(p: Player, m: any) {
     const game = m.game as Game;
     let t: Table | undefined;
@@ -230,7 +235,7 @@ export class Casino implements Bank {
     if (!t) t = this.open(game, p.id);
     try {
       if (m.stand) p.stand = t.stand(p.id);
-      else p.seat = t.sit(p.id, Number.isInteger(m.seat) ? m.seat : undefined);
+      else p.seat = t.sit(p.id, Number.isInteger(m.seat) ? m.seat : this.nearest(t, p));
     } catch (e) { p.info = true; throw e; }
     p.table = t; t.emptySince = 0;
     const s = this.seatPose(p)!;

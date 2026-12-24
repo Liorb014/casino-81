@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { t as tr } from '../i18n.ts';
-import { BJ, DEALER, PK, RL, SEATS, SL, bjPoint, pkPoint, slotX, tablePose, toWorld, type Game, type Pose } from '../../shared/layout.ts';
+import { BJ, DEALER, PK, RL, SEATS, SL, bjPoint, pkPoint, ropePosts, slotX, tablePose, toWorld, type Game, type Pose } from '../../shared/layout.ts';
 import { randomLook, type Look } from '../../shared/look.ts';
 import { RBETS, WHEEL_ORDER, betAt, colorOf } from '../../shared/roulette.ts';
 import { PAYS, SLICES, SYMBOLS } from '../../shared/wheel.ts';
@@ -17,6 +17,7 @@ export const TOP_Y = 0.93, STOOL_Y = 0.66;
 export const money = (n: number) => n.toLocaleString('en-US');
 type Piece = { g: THREE.BufferGeometry; m: THREE.Material };
 interface Kit { pieces: Piece[]; hit: THREE.BufferGeometry }
+let chairs: Piece[] | null = null;
 
 let M: ReturnType<typeof makeMats>;
 function makeMats() {
@@ -47,24 +48,30 @@ function join(list: Piece[]): Piece[] {
   const by = new Map<THREE.Material, THREE.BufferGeometry[]>(); for (const p of list) by.set(p.m, [...(by.get(p.m) ?? []), clean(p.g)]);
   return [...by].map(([m, g]) => ({ m, g: mergeGeometries(g)! }));
 }
-function stool(s: Pose): Piece[] {
-  const at = (g: THREE.BufferGeometry) => g.rotateY(s.ry).translate(s.x, 0, s.z);
-  return [
+/** The low back of a chair: a bent cushion with a front, a back and rounded edges. */
+function chairBack() {
+  const a0 = Math.PI * 0.72, a1 = Math.PI * 1.28, r0 = 0.205, r1 = 0.225, s = new THREE.Shape(), N = 14, at = (r: number, i: number): [number, number] => { const a = a0 + ((a1 - a0) * i) / N; return [Math.sin(a) * r, -Math.cos(a) * r]; };
+  s.moveTo(...at(r1, 0)); for (let i = 1; i <= N; i++) s.lineTo(...at(r1, i)); for (let i = N; i >= 0; i--) s.lineTo(...at(r0, i)); s.closePath();
+  return new THREE.ExtrudeGeometry(s, { depth: 0.144, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.008, bevelSegments: 2, curveSegments: 1 }).rotateX(-Math.PI / 2).translate(0, STOOL_Y + 0.098, 0);
+}
+/** A chair that looks along +z. Each stands on its own, because a player who gets up to dance rolls it back and turns on it. */
+export function stool(): Piece[] {
+  M ??= makeMats(); const at = (g: THREE.BufferGeometry) => g;
+  return (chairs ??= join([
     { m: M.seat, g: at(new THREE.CylinderGeometry(0.2, 0.185, 0.075, 24).translate(0, STOOL_Y - 0.03, 0)) }, { m: M.gold, g: at(new THREE.TorusGeometry(0.19, 0.012, 6, 28).rotateX(Math.PI / 2).translate(0, STOOL_Y - 0.065, 0)) },
     { m: M.chrome, g: at(new THREE.CylinderGeometry(0.026, 0.03, STOOL_Y - 0.08, 12).translate(0, STOOL_Y / 2 - 0.04, 0)) }, { m: M.chrome, g: at(new THREE.CylinderGeometry(0.07, 0.2, 0.035, 24).translate(0, 0.02, 0)) },
     { m: M.chrome, g: at(new THREE.TorusGeometry(0.155, 0.011, 6, 24).rotateX(Math.PI / 2).translate(0, 0.26, 0.03)) },
     // a low back
-    { m: M.seat, g: at(new THREE.CylinderGeometry(0.215, 0.215, 0.16, 16, 1, false, Math.PI * 0.72, Math.PI * 0.56).translate(0, STOOL_Y + 0.17, 0)) }, { m: M.chrome, g: at(new THREE.CylinderGeometry(0.012, 0.012, 0.2, 8).translate(0, STOOL_Y + 0.05, -0.2)) },
-  ];
+    { m: M.seat, g: at(chairBack()) }, { m: M.chrome, g: at(new THREE.CylinderGeometry(0.012, 0.012, 0.2, 8).translate(0, STOOL_Y + 0.05, -0.2)) },
+  ]));
 }
 const shadow = (w: number, d: number, x: number, z: number): Piece => ({ m: M.shade, g: new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(x, 0.02, z) });
 
 const kits = new Map<Game, Kit>();
-function kit(game: Game): Kit {
+export function kit(game: Game): Kit {
   const old = kits.get(game); if (old) return old;
   M ??= makeMats();
   const P: Piece[] = []; let hit: THREE.BufferGeometry;
-  for (const s of SEATS[game]) P.push(...stool(s));
   if (game === 'blackjack') {
     const back = 0.18, r = BJ.r, a0 = Math.asin(back / r), pts: THREE.Vector2[] = [];
     const n = 44; for (let i = 0; i <= n; i++) { const a = -a0 + (i / n) * (Math.PI + 2 * a0); pts.push(new THREE.Vector2(Math.cos(a) * r, -BJ.cz - Math.sin(a) * r)); }
@@ -141,7 +148,7 @@ export function pokerMid(seat: number, x: number, z: number) { const c = seat >=
 
 export interface TableMsg { id: number; seats: (number | null)[]; stands: (number | null)[]; s: any }
 export interface TableInfo { id: number; game: Game; idx: number; solo: number; people: number; free: number }
-export interface Ctx { chips: ChipField; me: () => number; person: (id: number) => Person | undefined; name: (id: number) => string; hot: boolean }
+export interface Ctx { chips: ChipField; me: () => number; person: (id: number) => Person | undefined; name: (id: number) => string; /** Is somebody sitting on this chair, or dancing behind it? */ sits: (table: number, seat: number) => boolean; hot: boolean }
 
 let shared: { ring: THREE.Material; rotor: THREE.BufferGeometry; rotorGold: THREE.BufferGeometry; face: THREE.Material; neon: Partial<Record<Game, THREE.Material>>; bulbs: THREE.MeshBasicMaterial[]; glow: THREE.Texture; puck: THREE.Texture } | null = null;
 function common() {
@@ -181,6 +188,7 @@ export class TableView {
     this.pose = tablePose(info.game, info.idx);
     this.root.position.set(this.pose.x, 0, this.pose.z); this.root.rotation.y = this.pose.ry;
     for (const p of k.pieces) { const m = new THREE.Mesh(p.g, p.m); m.receiveShadow = true; m.castShadow = p.m !== M.shade; if (p.m === M.shade) m.renderOrder = 1; this.root.add(m); }
+    for (const p of stool()) { const m = new THREE.InstancedMesh(p.g, p.m, SEATS[info.game].length); m.receiveShadow = m.castShadow = true; m.frustumCulled = false; this.chairs.push(m); this.root.add(m); } SEATS[info.game].forEach((_, i) => this.chair(i, 0, 0));
     this.hit = new THREE.Mesh(k.hit, new THREE.MeshBasicMaterial({ visible: false })); this.hit.userData['table'] = this; this.root.add(this.hit);
     const d = DEALER[info.game]; let seed = Math.abs(info.id) * 7919 + 13; const look: Look = randomLook(() => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }); look.outfit = 1; look.extra = 0;
     this.dealer = new Person(look, 'dealer'); this.dealer.pose = onFelt(info.game) ? 'dealer' : 'stand'; this.dealer.root.position.set(d.x, 0, d.z); this.dealer.root.rotation.y = d.ry; this.root.add(this.dealer.root);
@@ -198,10 +206,17 @@ export class TableView {
     if (info.game === 'slots') this.extra = new SlotParts(this); else if (info.game === 'roulette') this.extra = new RouletteParts(this); else if (info.game === 'wheel') this.extra = new WheelParts(this); else if (info.game === 'crash') this.extra = new CrashParts(this);
     this.setInfo(info);
   }
+  /** The chairs, and those that somebody left standing askew. */
+  private chairs: THREE.InstancedMesh[] = []; private askew = new Map<number, { back: number; ry: number }>();
+  /** How far a chair has rolled back from its place and turned round. */
+  chair(seat: number, back: number, ry: number) {
+    const s = SEATS[this.info.game][seat]; if (!s) return; const a = Math.abs(ry - Math.round(ry / (Math.PI * 2)) * Math.PI * 2); if (back < 0.001 && a < 0.004) { back = ry = 0; this.askew.delete(seat); } else this.askew.set(seat, { back, ry });
+    EU.set(0, s.ry + ry, 0); const m = new THREE.Matrix4().makeRotationFromEuler(EU).setPosition(s.x - Math.sin(s.ry) * back, 0, s.z - Math.cos(s.ry) * back); for (const c of this.chairs) { c.setMatrixAt(seat, m); c.instanceMatrix.needsUpdate = true; }
+  }
   setInfo(i: TableInfo) {
     this.info = i;
     if (i.solo && !this.rope) { // a private table has a rope in front of it
-      const pts: THREE.BufferGeometry[] = [], n = 5, R = 3.05, cz = i.game === 'blackjack' ? BJ.cz : -0.6; const at = (k: number) => { const a = ((k / (n - 1)) * 2 - 1) * 1.05; return new THREE.Vector3(Math.sin(a) * R * (i.game === 'roulette' ? 1.15 : 1), 0, cz + Math.cos(a) * R); };
+      const pts: THREE.BufferGeometry[] = [], n = 5, posts = ropePosts(i.game), at = (k: number) => new THREE.Vector3(posts[k]!.x, 0, posts[k]!.z);
       for (let k = 0; k < n; k++) { const p = at(k); pts.push(new THREE.CylinderGeometry(0.022, 0.022, 0.95, 10).translate(p.x, 0.47, p.z), new THREE.CylinderGeometry(0.15, 0.17, 0.03, 20).translate(p.x, 0.015, p.z), new THREE.SphereGeometry(0.045, 12, 10).translate(p.x, 0.97, p.z)); }
       this.rope = new THREE.Mesh(mergeGeometries(pts.map(clean))!, M.gold); const ro: THREE.BufferGeometry[] = []; for (let k = 0; k < n - 1; k++) { if (k === 1) continue; const a = at(k).setY(0.88), b = at(k + 1).setY(0.88); ro.push(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(a, a.clone().lerp(b, 0.5).setY(0.52), b), 14, 0.022, 8)); }
       this.rope.add(new THREE.Mesh(mergeGeometries(ro)!, M.seat)); this.root.add(this.rope);
@@ -209,7 +224,7 @@ export class TableView {
     const k = [i.solo, i.people].join(); if (k === this.signKey) return; this.signKey = k; dropLabel(this.sign);
     this.sign = label([{ s: tr(i.game === 'slots' ? 'מכונות {0}' : 'שולחן {0}', i.idx + 1), size: 46, color: GAME_COLOR[i.game] }, { s: i.solo ? tr('פרטי') : tr('{0}/{1} שחקנים', i.people, SEATS[i.game].length), size: 34 }], { h: 0.34 }); this.sign.position.set(0, onFelt(i.game) ? 2.12 : i.game === 'slots' ? 2.8 : 1.98, i.game === 'roulette' || i.game === 'poker' ? 0 : 0.25); this.sign.visible = false; this.root.add(this.sign);
   }
-  dispose() { this.root.removeFromParent(); if (this.extra instanceof RouletteParts) this.extra.board.dispose(); this.dealer.dispose(); this.ctx.chips.drop(this.info.id); dropLabel(this.sign); for (const t of this.tags.values()) dropLabel(t.s); }
+  dispose() { for (const c of this.chairs) c.dispose(); this.root.removeFromParent(); if (this.extra instanceof RouletteParts) this.extra.board.dispose(); this.dealer.dispose(); this.ctx.chips.drop(this.info.id); dropLabel(this.sign); for (const t of this.tags.values()) dropLabel(t.s); }
   world(x: number, y: number, z: number) { const p = toWorld(this.pose, x, z); return new THREE.Vector3(p.x, y, p.z); }
 
   /** Where a tap on the felt means: a seat's circle in blackjack, a bet in the other games. */
@@ -427,6 +442,7 @@ export class TableView {
   knock(k: number) { this.hopAt = performance.now(); this.hopK = k; this.ctx.chips.hop(this.info.id, k); }
   update(now: number, dt: number, cam: THREE.Vector3, close = false) {
     const d = Math.hypot(cam.x - this.pose.x, cam.z - this.pose.z), near = d < 15; this.root.visible = d < 40; if (!this.root.visible) return;
+    for (const [i, c] of this.askew) if (!this.ctx.sits(this.info.id, i)) { const k = Math.exp(-dt * 7), q = Math.round(c.ry / (Math.PI * 2)) * Math.PI * 2; this.chair(i, c.back * k, q + (c.ry - q) * k); } // nobody is on it any more: it goes home
     for (const c of this.cards.values()) c.update(dt); if (this.hopAt) { const a = Math.min(1, (now - this.hopAt) / 380); let i = 0; for (const c of this.cards.values()) c.hop(this.hopK * 0.014 * Math.abs(Math.sin(a * Math.PI * 2 + (i++ % 3) * 0.3)) * (1 - a)); if (a >= 1) this.hopAt = 0; } for (const c of this.gone) c.update(dt); if (this.gone.length) this.gone = this.gone.filter((c) => !c.dead || c.mesh.parent);
     for (const l of this.lampParts) l.visible = !close && !(d < 4.2 && cam.y > 2.55);
     if (near) this.dealer.update(dt); this.dealer.setLod(d > 7.5);

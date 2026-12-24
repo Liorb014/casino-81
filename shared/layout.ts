@@ -103,6 +103,17 @@ export const SEATS: Record<Game, Pose[]> = {
   poker: PK.at.map((_, i) => { const p = pkPoint(i, -0.42); return { x: p.x, z: p.z, ry: p.a + Math.PI }; }),
   slots: Array.from({ length: SL.n }, (_, i) => ({ x: slotX(i), z: SL.ledge + 0.42, ry: Math.PI })),
 };
+/** The side of a chair with more room, for turning round on it: 1 for the side its player has on the left, -1 for the right. */
+export function freeSide(game: Game, seat: number): 1 | -1 {
+  const S = SEATS[game], s = S[seat]!, near = [9, 9]; S.forEach((o, i) => { if (i === seat) return; const dx = o.x - s.x, dz = o.z - s.z, x = dx * Math.cos(s.ry) - dz * Math.sin(s.ry), d = Math.hypot(dx, dz), k = x > 0 ? 0 : 1; near[k] = Math.min(near[k]!, d); });
+  return near[0]! > near[1]! - 0.02 ? 1 : -1;
+}
+/** How far a dancer moves along the table, seen from the chair to its left, so that neighbours who dance too don't touch. */
+export const danceShift = (game: Game, seat: number) => (game === 'roulette' ? (seat < 4 ? (1.5 - seat) * 0.19 : (4.5 - seat) * 0.16) : game === 'slots' ? (1.5 - seat) * 0.09 : 0);
+/** How far behind the place of a chair its player gets up, dances and sits down. */
+export const BEHIND = 0.71;
+/** The place on the floor, in the table's own space, from which a chair is taken. */
+export function besideChair(game: Game, seat: number): Pose { const s = SEATS[game][seat]!, a = danceShift(game, seat); return { x: s.x - Math.sin(s.ry) * BEHIND + Math.cos(s.ry) * a, z: s.z - Math.cos(s.ry) * BEHIND - Math.sin(s.ry) * a, ry: s.ry }; }
 /** Places to stand behind the chairs, for people who only bet on other people's hands. */
 export const STANDS: Pose[] = arc(6, 2.72, BJ.cz, 21).map((p) => p);
 export const DEALER: Record<Game, Pose> = {
@@ -114,6 +125,11 @@ export const DEALER: Record<Game, Pose> = {
   slots: { x: 2.38, z: 0.1, ry: 0.25 },
 };
 
+/** The posts of the rope around a private table; it is open between the second and the third. */
+export function ropePosts(game: Game): { x: number; z: number }[] {
+  const R = { blackjack: 3.15, poker: 3.45, roulette: 3.45, wheel: 3.35, crash: 3.35, slots: 3.05 }[game], cz = game === 'blackjack' ? BJ.cz : -0.6;
+  return Array.from({ length: 5 }, (_, k) => { const a = ((k / 4) * 2 - 1) * 1.05; return { x: Math.sin(a) * R * (game === 'roulette' ? 1.15 : 1), z: cz + Math.cos(a) * R }; });
+}
 /** Can a character stand here? `places` is how many table places each wing has. */
 export function walkable(x: number, z: number, places: Record<Game, number>): boolean {
   if (Math.hypot(x, z) < CENTER_R || (Math.abs(x) < 2.9 && z < -PLAZA_Z + 1.3)) return false;
@@ -131,26 +147,6 @@ export function walkable(x: number, z: number, places: Record<Game, number>): bo
     }
   }
   return false;
-}
-
-/** The way a character walks from where it is to a seat, along the aisles. */
-export function walkPath(from: Pose, game: Game, idx: number, seat: Pose): { x: number; z: number }[] {
-  const tp = tablePose(game, idx), along = inWing(game, tp.x, tp.z).along, pts: { x: number; z: number }[] = [];
-  let same = false; if (from.z > PLAZA_Z - 0.7 && Math.abs(from.x) < LOBBY_X) { if (from.z > PLAZA_Z + 2.4 && Math.abs(from.x) > 1.3) pts.push({ x: from.x, z: PLAZA_Z + 7.5 }, { x: 0, z: PLAZA_Z + 7.2 }); pts.push({ x: 0, z: Math.min(from.z, PLAZA_Z + 1.3) }, { x: 0, z: PLAZA_Z - 2.2 }); }
-  for (const g of GAMES) { // out of the wing the character is in, by its own aisle
-    const a = inWing(g, from.x, from.z);
-    if (a.along > 0 && Math.abs(a.lat) < WING_HALF) { pts.push(fromWing(g, a.along, 0)); if (g === game) same = true; else pts.push(fromWing(g, -2.5, 0)); }
-  }
-  if (!same) {
-    const l = pts.length ? pts[pts.length - 1]! : from, e = fromWing(game, -2.5, 0), dx = e.x - l.x, dz = e.z - l.z;
-    // Go around the middle of the plaza when the straight line would cross it.
-    const t = Math.max(0, Math.min(1, -(l.x * dx + l.z * dz) / (dx * dx + dz * dz || 1))), nx = l.x + dx * t, nz = l.z + dz * t, d = Math.hypot(nx, nz);
-    if (d < CENTER_R + 0.6) { const L = Math.hypot(dx, dz) || 1, [sx, sz] = d > 0.05 ? [nx / d, nz / d] : [-dz / L, dx / L]; pts.push({ x: sx * (CENTER_R + 1.4), z: sz * (CENTER_R + 1.4) }); }
-    pts.push(e);
-  }
-  const s = toWorld(tp, seat.x, seat.z);
-  pts.push(fromWing(game, along, 0), { x: s.x, z: s.z });
-  return pts;
 }
 
 /** The place in the aisle in front of a chair of this table, looking at the table. */

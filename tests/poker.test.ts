@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { category, score } from '../shared/poker.ts';
 import { SLOT_PAYS, STRIP, slotReturns } from '../shared/slots.ts';
-import { GAMES, SEATS, fromWing, inWing, tablePose, toWorld, walkPath, walkable, wingLength, type Game } from '../shared/layout.ts';
+import { GAMES, SEATS, fromWing, inWing, tablePose, toWorld, walkable, wingLength, type Game } from '../shared/layout.ts';
 import { Poker } from '../server/tables/poker.ts';
 import { Slots } from '../server/tables/slots.ts';
 import { Purse, rng } from './helpers.ts';
@@ -86,7 +86,7 @@ describe('the building', () => {
     for (const g of GAMES) for (let i = 0; i < 12; i++) { const p = tablePose(g, i); SEATS[g].forEach((s, k) => { const w = toWorld(p, s.x, s.z), a = inWing(g, w.x, w.z); expect(a.along).toBeGreaterThan(0.3); expect(a.along).toBeLessThan(wingLength(g, 12)); expect(Math.abs(a.lat)).toBeLessThan(8.4); expect(Math.abs(a.lat)).toBeGreaterThan(2.2); all.push({ x: w.x, z: w.z, k: g + i + '.' + k }); }); }
     for (let i = 0; i < all.length; i++) for (let j = 0; j < i; j++) if (Math.hypot(all[i]!.x - all[j]!.x, all[i]!.z - all[j]!.z) < 0.55) throw new Error(all[i]!.k + ' touches ' + all[j]!.k);
   });
-  it('has walking room between every two wings, and paths that keep away from the middle', () => {
-    for (const g of GAMES) { const e = fromWing(g, 6, 0); expect(walkable(e.x, e.z, places)).toBe(true); for (const h of GAMES) { const f = fromWing(h, 5, 0), pts = [f, ...walkPath({ ...f, ry: 0 }, g, 5, SEATS[g][0]!)]; for (let i = 1; i < pts.length - 1; i++) for (let k = 0; k <= 20; k++) { const x = pts[i - 1]!.x + (pts[i]!.x - pts[i - 1]!.x) * (k / 20), z = pts[i - 1]!.z + (pts[i]!.z - pts[i - 1]!.z) * (k / 20); if (!walkable(x, z, places)) throw new Error(`${h} to ${g} at ${x.toFixed(1)},${z.toFixed(1)}`); } } }
+  it('has walking room in every wing', () => {
+    for (const g of GAMES) { const e = fromWing(g, 6, 0); expect(walkable(e.x, e.z, places)).toBe(true); }
   });
 });

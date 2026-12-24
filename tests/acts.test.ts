@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Casino, type Conn } from '../server/casino.ts';
 import { FileStore } from '../server/store.ts';
-import { GAMES, LOBBY_Z, PLAZA_Z, SEATS, WINGS, entrance, walkPath, walkable, type Game } from '../shared/layout.ts';
+import { route } from '../shared/route.ts';
+import { GAMES, LOBBY_Z, PLAZA_Z, WINGS, entrance, besideChair, tablePose, toWorld, walkable, type Game } from '../shared/layout.ts';
 import { cleanLook, randomLook } from '../shared/look.ts';
 
 const places = Object.fromEntries(GAMES.map((g) => [g, WINGS[g].minTables])) as Record<Game, number>;
@@ -34,7 +35,7 @@ describe('the lobby', () => {
   it('starts everybody in the lobby, from where the way leads through the doors to every table', async () => {
     const r = await room(), a = r.come(1); expect(a.z).toBeGreaterThan(PLAZA_Z + 5); expect(a.z).toBeLessThan(LOBBY_Z);
     for (let i = 0; i < 40; i++) { const e = entrance(); expect(walkable(e.x, e.z, places)).toBe(true); for (let z = e.z; z > 6.9; z -= 0.1) expect(walkable(e.x * Math.max(0, (z - PLAZA_Z - 2) / 6), z, places), 'z ' + z).toBe(true); }
-    for (const g of GAMES) { let p: { x: number; z: number } = a, crossed = 0; for (const q of walkPath({ x: a.x, z: a.z, ry: 0 }, g, 1, SEATS[g][0]!)) { if ((p.z - PLAZA_Z) * (q.z - PLAZA_Z) < 0 && Math.abs(p.x) < 5) { crossed++; expect(Math.abs(p.x + ((q.x - p.x) * (p.z - PLAZA_Z)) / (p.z - q.z))).toBeLessThan(1.2); } p = q; } expect(crossed).toBe(1); }
+    for (const g of GAMES) { let p: { x: number; z: number } = a, crossed = 0; for (const q of route({ x: a.x, z: a.z }, toWorld(tablePose(g, 1), besideChair(g, 0).x, besideChair(g, 0).z), places, [{ game: g, idx: 1, solo: 0 }])) { const at = Math.abs(p.x + ((q.x - p.x) * (p.z - PLAZA_Z)) / (p.z - q.z)); if ((p.z - PLAZA_Z) * (q.z - PLAZA_Z) < 0 && at < 5) { crossed++; expect(at).toBeLessThan(1.2); } p = q; } expect(crossed).toBe(1); }
     for (const [x, z] of [[3, 11], [-2.7, 15.8], [3.2, 15.8], [0, 20.8], [0, -10.4], [4.5, 15]]) expect(walkable(x!, z!, places), `${x},${z}`).toBe(false);
   });
 });

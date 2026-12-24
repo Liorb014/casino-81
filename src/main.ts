@@ -350,7 +350,7 @@ function actSheet() {
 }
 /** The player's own emoji isn't in front of their own eyes, so it also rises on the screen; for a gesture the camera turns to the character. */
 function mineFx(e: string) {
-  if (Object.hasOwn(EMOTES, e)) return W.view.showMe(EMOTES[e as Emote] + 0.5); if (W.view.mode === 'float' || W.view.facing || W.view.third) return;
+  if (Object.hasOwn(EMOTES, e)) return W.view.showMe(EMOTES[e as Emote] + (DANCES[e as Emote] ? 1.7 : 0.5)); if (W.view.mode === 'float' || W.view.facing || W.view.third) return;
   const x = el(`<div class="rise">${e}</div>`); x.style.bottom = lineBtn.style.bottom; x.style.setProperty('--dx', Math.round(Math.random() * 60 - 30) + 'px'); ui.append(x); setTimeout(() => x.remove(), 2600);
 }
 top.querySelector('#menu')!.addEventListener('click', () => { wake(); menuSheet(); });

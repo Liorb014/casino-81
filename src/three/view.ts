@@ -130,11 +130,11 @@ export class View {
   front() { if (Math.cos(this.spin) < 0.4) this.spin = Math.round(this.spin / 6.28319) * 6.28319; }
   /** Starts or ends the mirror. */
   look(on: boolean) { if (this.turned) this.turned.rotation.y = this.base; this.turned = null; this.mirror = on; this.spin = this.spun = 0; this.faceUp = false; this.blend(); }
-  private far = 0; private dancer = new THREE.Vector3(); private jolt = 0;
+  private far = 0; private feet = new THREE.Vector3(); private dancer = new THREE.Vector3(); private jolt = 0;
   /** The table the player sits at was hit. */
   shake(k: number) { this.jolt = Math.max(this.jolt, k); }
   private behind(me: Body, dt: number) {
-    const r = me.p.root.position, sit = me.p.pose === 'sit'; this.far += ((me.p.dancing ? 1 : 0) - this.far) * Math.min(1, dt * 3); let cp = THREE.MathUtils.clamp(this.pitch - (sit ? 0.12 : 0.2), -1.3, 0.08); if (cp < -0.2) cp += (-0.2 - cp) * this.far * 0.85; // a dancer is looked at from lower down
+    const r = me.p.floor(this.feet), sit = me.p.pose === 'sit'; this.far += ((me.p.dancing ? 1 : 0) - this.far) * Math.min(1, dt * 3); let cp = THREE.MathUtils.clamp(this.pitch - (sit ? 0.12 : 0.2), -1.3, 0.08); if (cp < -0.2) cp += (-0.2 - cp) * this.far * 0.85; // a dancer is looked at from lower down
     const ry = me.p.root.rotation.y, at = new THREE.Vector3(r.x + (sit ? Math.sin(ry) * this.seatAt[0] : 0), sit ? this.seatAt[1] : 1.62, r.z + (sit ? Math.cos(ry) * this.seatAt[0] : 0)), dir = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(cp), Math.sin(cp), Math.cos(this.yaw) * Math.cos(cp)); let d = this.orbit * (sit ? 0.9 : 1); if (this.far > 0.005) { at.lerp(me.p.floor(this.dancer).setY(1.28), this.far); d += (3.1 - d) * this.far; }
     // While the ball runs, the camera looks over to the roulette wheel.
     const g = this.watch, go = sit && g && g.info.game === 'roulette' && g.msg && (g.msg.s.phase === 'spin' || (g.shown >= 0 && g.shown < 2.5)) ? 1 : 0, board = sit && g && g.info.game === 'roulette' && g.shown >= 2.5 ? 1 : 0; this.over += (board - this.over) * Math.min(1, dt * 1.5); this.pull += (go - this.pull) * Math.min(1, dt * 1.7); if (g && this.pull > 0.005) { const w = g.world(RL.wheelX, 1.42, 0); at.lerp(w, this.pull * 0.97); d *= 1 + this.pull * 0.08; }
@@ -185,7 +185,7 @@ export class View {
       } else if (walkingIn) this.yaw += (((r.rotation.y - this.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 5);
       this.watch = table; if (this.third) fov = this.behind(me, dt); else {
       const eye = me.p.eyePoint(new THREE.Vector3()), sit = me.p.pose === 'sit'; this.eyeY += ((sit ? 1.5 + (me.p.tall - 1) * 0.8 : 1.68 * me.p.tall) - this.eyeY) * Math.min(1, dt * 5); this.bob += dt;
-      const f = sit ? 0.12 : 0.09; this.pos.set(r.position.x + Math.sin(r.rotation.y) * f, this.eyeY + (this.moving || walkingIn ? Math.sin(this.bob * 9) * 0.014 : Math.sin(this.bob * 1.5) * 0.003), r.position.z + Math.cos(r.rotation.y) * f);
+      const f = sit ? 0.12 : 0.09; const at = me.p.floor(this.feet); this.pos.set(at.x + Math.sin(r.rotation.y) * f, this.eyeY + (this.moving || walkingIn ? Math.sin(this.bob * 9) * 0.014 : Math.sin(this.bob * 1.5) * 0.003), at.z + Math.cos(r.rotation.y) * f);
       this.q.setFromEuler(e.set(this.pitch, this.yaw + Math.PI, 0));
       const ln = me.p.line; if (ln && ln.t < 6.9) { // the eyes follow the head down to the line
         const k = Math.min(1, ln.k * 1.0), look = Math.min(1, ln.k * 3.2), at = r.localToWorld(new THREE.Vector3(ln.x * (ln.t > 3 ? 1 : 0), ln.spot.y, ln.spot.z + 0.02)); if (k > 0.01) { this.pos.lerp(eye, k); this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(at); this.q.slerp(this.want.quaternion, look); } if (ln.back) this.q.multiply(this.want.quaternion.setFromAxisAngle(this.want.up.set(1, 0, 0), ln.back * 0.4));

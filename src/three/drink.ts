@@ -14,13 +14,19 @@ export class DrinkShow {
     if (beer) { this.foam = new THREE.Mesh(mergeFoam(s.r), m.foam); this.root.add(this.foam); const h = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.0065, 10, 24, Math.PI).rotateZ(-Math.PI / 2).rotateY(Math.PI / 2), m.glass); h.position.set(0, s.h * 0.52, s.r * 0.97); this.root.add(h); }
     this.root.traverse((o) => (o.castShadow = (o as THREE.Mesh).material !== m.glass));
   }
+  /** When the glass was put down before the end of a sip, because the hand has something else to do. */
+  private cut = -99; private kept(a: number, b: number) { return this.cut > this.sipAt ? 1 - ss(a, b, this.t - this.cut) : 1; }
+  /** Is the hand on its way to the lips or back, for somebody at a table? */
+  get busy() { return this.end < 0 && this.cut <= this.sipAt && this.t > this.sipAt && this.hold(false) > 0; }
+  /** Back on the table with it. False when it stands there already. */
+  put() { if (!this.busy) return false; this.cut = this.t; return true; }
   get size() { return S[this.kind]!; }
   private get D() { return this.kind === 1 ? 2.15 : 1.45; }
   private get fill() { return this.kind === 1 ? Math.max(0, 1 - this.sips / SIPS) : this.t > 1.2 ? 0 : 1; }
   /** 0 to 1: on its way to the lips; tipped; held by the hand. */
-  get lift() { const u = this.t - this.sipAt; return ss(0.35, 0.9, u) * (1 - ss(this.D, this.D + 0.55, u)); }
-  get tip() { const u = this.t - this.sipAt; return ss(0.8, 1.1, u) * (1 - ss(this.D - 0.15, this.D + 0.12, u)); }
-  hold(stand: boolean) { const u = this.t - this.sipAt; return this.end >= 0 ? 1 - ss(0, 0.4, this.end) : stand ? ss(0, 0.35, this.t) * (this.kind === 2 ? 1 - ss(2.6, 3, this.t) : 1) : ss(0, 0.35, u) * (1 - ss(this.D + 0.6, this.D + 0.95, u)); }
+  get lift() { const u = this.t - this.sipAt; return this.kept(0, 0.34) * ss(0.35, 0.9, u) * (1 - ss(this.D, this.D + 0.55, u)); }
+  get tip() { const u = this.t - this.sipAt; return this.kept(0, 0.2) * ss(0.8, 1.1, u) * (1 - ss(this.D - 0.15, this.D + 0.12, u)); }
+  hold(stand: boolean) { const u = this.t - this.sipAt; return this.end >= 0 ? 1 - ss(0, 0.4, this.end) : stand ? ss(0, 0.35, this.t) * (this.kind === 2 ? 1 - ss(2.6, 3, this.t) : 1) : this.kept(0.32, 0.46) * ss(0, 0.35, u) * (1 - ss(this.D + 0.6, this.D + 0.95, u)); }
   get over() { return this.end > 0.45 || (this.kind === 2 && this.t > 3.3); }
   get angle() { return this.tip * (this.kind === 2 ? 1.75 : 0.75 + (1 - this.fill) * 0.75); }
   update(dt: number, visible: boolean) {
