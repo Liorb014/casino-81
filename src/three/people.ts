@@ -180,7 +180,7 @@ const PALM_L = new THREE.Vector3(-Math.cos(0.66323), -Math.sin(0.66323), 0), PAL
 const WAY = 1.4, ROLL = 0.34, STEP = 0.42, GONE = BEHIND;
 const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0), FWD = new THREE.Vector3(0, 0, 1);
 const [B_HIPS, B_SPINE, B_CHEST, B_NECK, B_HEAD, B_ARM_L, B_FORE_L, B_HAND_L, B_ARM_R, B_FORE_R, B_HAND_R, B_TH_L, B_SH_L, B_FT_L, B_TH_R, B_SH_R, B_FT_R] = Array.from({ length: 17 }, (_, i) => i) as number[] as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
-const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3(), v5 = new THREE.Vector3(), q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), q3 = new THREE.Quaternion(), m1 = new THREE.Matrix4(), m2 = new THREE.Matrix4(), e1 = new THREE.Euler();
+const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3(), v5 = new THREE.Vector3(), q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), q3 = new THREE.Quaternion(), m1 = new THREE.Matrix4(), m2 = new THREE.Matrix4(), e1 = new THREE.Euler();
 
 const ss1 = (k: number) => { k = Math.min(1, Math.max(0, k)); return k * k * (3 - 2 * k); };
 const dusts = new Map<number, THREE.Vector3[]>();
@@ -219,6 +219,8 @@ const VEINS = `vec4 veins(vec3 n) {
 }`;
 export type Pose = 'stand' | 'walk' | 'sit' | 'dealer';
 /** One character: a skinned mesh, a cheap version of it for far away, and its movements. */
+/** A thick line: part of somebody, for what must not go through them. */
+export interface Solid { a: THREE.Vector3; b: THREE.Vector3; r: number }
 export class Person {
   root = new THREE.Group(); /** Hands held together in front, as guards stand. */ folded = false;
   look: Look;
@@ -267,7 +269,7 @@ void fist(vec3 at, inout vec3 v, inout vec3 n) {
  // Lips drawn together and forward.
  if (uPuck > 0. && reg > 127.5) { vec3 q = (position - HC) / HS; float w = exp(-pow(q.x / .034, 2.) - pow((q.y + .0605) / .02, 2.)) * smoothstep(.02, .07, q.z) * uPuck; transformed.x -= position.x * .46 * w; transformed.y += (q.y + .0605) * HS * .3 * w; transformed.z += .0095 * w; }
  if (reg > 127.5) { transformed += aLid.xyz * .016 * uLid + aSmi.xyz * .016 * uSmile; transformed.yz -= aSk.w * uJaw * vec2(1., .28); }`)
-        .replace('#include <project_vertex>', `float hd = step(127.5, reg); int ri = int(reg - hd * 128. + .5); vPal = mix(uPal[ri], uPal[1] * .5 + uPal[0] * .06, aHair.y) * (aHair.x > 0. ? aHair.x * 1.5 : 1.); vRo = aHair.x > 0. ? .85 : aHair.w > 0. ? .97 : mix(RO[ri], .8, aHair.y); vSkin = ri == 0 ? 1. - aHair.y : 0.; vEye = vec4(normal, ri == 2 ? 1. : 0.); vLoc = vec4(position - HC, aHair.w); vCard = aCard; vReg = reg; vSk = aSk; vDir = vec3(0.); if (aCard.w > 0.) vDir = normalMatrix * (bindMatrixInverse * (skinMatrix * (bindMatrix * vec4(aDir.xyz, 0.)))).xyz;\n if (hd * uNoHead > .5) transformed = vec3(0., -9., 0.);\n#include <project_vertex>`);
+        .replace('#include <project_vertex>', `float hd = step(127.5, reg); int ri = int(reg - hd * 128. + .5); vPal = mix(uPal[ri], uPal[1] * .5 + uPal[0] * .06, aHair.y) * (aHair.x > 0. ? aHair.x * 1.5 : 1.); vRo = aHair.x > 0. ? .85 : aHair.w > 0. ? .97 : mix(RO[ri], .8, aHair.y); vSkin = ri == 0 ? 1. - aHair.y : 0.; vEye = vec4(normal, ri == 2 ? 1. : 0.); vLoc = vec4(position - HC, aHair.w); vCard = aCard; vReg = reg; vSk = aSk; vDir = vec3(0.);\n#ifdef USE_SKINNING\n if (aCard.w > 0.) vDir = normalMatrix * (bindMatrixInverse * (skinMatrix * (bindMatrix * vec4(aDir.xyz, 0.)))).xyz;\n#endif\n if (hd * uNoHead > .5) transformed = vec3(0., -9., 0.);\n#include <project_vertex>`);
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>
 varying vec4 vCard, vSk; uniform float uOld; uniform vec2 uGaze; varying vec3 vDir; varying vec3 vPal; varying vec4 vLoc; varying float vRo; varying float vSkin; varying vec4 vEye; uniform float uRed;
@@ -365,9 +367,10 @@ if (skW > .5) { vec3 li = reflectedLight.directDiffuse / max(diffuseColor.rgb, v
   armMesh() {
     const g = geometry(this.look, 0, true), P = g.attributes['position']!.array as Float32Array, B = g.attributes['skinIndex']!.array as Uint8Array, W = g.attributes['skinWeight']!.array as Uint8Array, I = g.index!.array, R = meta.rest[this.look.body ? 'f' : 'm'], o = new THREE.Vector3().fromArray(R[B_HAND_R]!).addScaledVector(REST_R, 0.142).addScaledVector(PALM_R, 0.022), zz = new THREE.Vector3().crossVectors(REST_R, PALM_R), own = (i: number) => { let w = 0; for (let j = 0; j < 4; j++) { const b = B[i * 4 + j]!; if (b === B_ARM_R || b === B_FORE_R || b === B_HAND_R) w += W[i * 4 + j]!; } return w > 128; };
     const idx: number[] = []; for (let i = 0; i < I.length; i += 3) if (own(I[i]!) && own(I[i + 1]!) && own(I[i + 2]!)) idx.push(I[i]!, I[i + 1]!, I[i + 2]!);
-    const map = new Map<number, number>(), pos: number[] = [], nor: number[] = [], reg: number[] = [], N = g.attributes['normal']!, G = g.attributes['reg']!, out: number[] = [];
-    for (const i of idx) { let k = map.get(i); if (k === undefined) { k = map.size; map.set(i, k); v1.set(P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!).sub(o); const far = v1.dot(REST_R); pos.push(far < -0.36 ? -0.36 + (far + 0.36) * 3 : far, v1.dot(PALM_R), v1.dot(zz)); /* the sleeve goes on out of the picture */ v1.set(N.getX(i), N.getY(i), N.getZ(i)); nor.push(v1.dot(REST_R), v1.dot(PALM_R), v1.dot(zz)); reg.push(G.getX(i)); } out.push(k); }
-    const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); q.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); q.setAttribute('reg', new THREE.Float32BufferAttribute(reg, 1)); q.setIndex(out); const m = new THREE.Mesh(q, this.mat); m.frustumCulled = false; return m;
+    // The points stay where they are on the body, because the cloth and the skin are drawn by their place on it. The group around them brings the arm into its own space.
+    const map = new Map<number, number>(), from: number[] = [], out: number[] = []; for (const i of idx) { let k = map.get(i); if (k === undefined) { k = map.size; map.set(i, k); from.push(i); } out.push(k); }
+    const q = new THREE.BufferGeometry(); for (const name of ['position', 'normal', 'reg', 'aHair', 'aCard', 'aDir', 'aSk', 'aLid', 'aSmi']) { const a = g.attributes[name]; if (!a) continue; const n = a.itemSize, d = new Float32Array(from.length * n); from.forEach((i, k) => { for (let c = 0; c < n; c++) d[k * n + c] = a.getComponent(i, c); if (name === 'position') { const far = v1.fromArray(d, k * 3).sub(o).dot(REST_R); if (far < -0.36) v1.addScaledVector(REST_R, (far + 0.36) * 2).add(o).toArray(d, k * 3); } }); q.setAttribute(name, new THREE.BufferAttribute(d, n)); } /* the sleeve goes on out of the picture */
+    q.setIndex(out); const m = new THREE.Mesh(q, this.mat), arm = new THREE.Group(); m.frustumCulled = false; m.castShadow = true; m.matrixAutoUpdate = false; m.matrix.makeBasis(REST_R, PALM_R, zz).transpose().multiply(m1.makeTranslation(-o.x, -o.y, -o.z)); arm.add(m); return arm;
   }
   /** How loud this person is in the call now, 0 to 1. */
   talk = 0; private said = 0;
@@ -413,11 +416,19 @@ if (skW > .5) { vec3 li = reflectedLight.directDiffuse / max(diffuseColor.rgb, v
   dispose() { this.stopLine(); this.smoke?.dispose(); this.smoke = null; this.drink?.dispose(); this.drink = null; this.mat.dispose(); this.hi.skeleton.dispose(); }
 
   /** The walls of this person's own space, by whom they are between, and the same walls in the chest's space for this moment. */
-  walls = new Map<number, Wall>(); /** Has only just come into sight. */ get fresh() { return this.t < 0.6; } private inner: { n: THREE.Vector3; d: number }[] = [];
+  walls = new Map<number, Wall>(); /** Has only just come into sight. */ get fresh() { return this.age < 0.6; } private age = 0; private inner: { n: THREE.Vector3; d: number }[] = [];
   private findWalls() {
     this.inner.length = 0; if (!this.walls.size) return; const c = this.bones[B_CHEST]!; c.updateWorldMatrix(true, false); m1.copy(this.root.matrixWorld).invert().multiply(c.matrixWorld); const o = v1.setFromMatrixPosition(m1), k = this.tall; m2.extractRotation(m1).transpose();
     for (const w of this.walls.values()) { const n = new THREE.Vector3(w.x, 0, w.z), d = (w.d + (1 - w.k) * 0.6 - n.dot(o)) / k; if (d < 0.95) this.inner.push({ n: n.applyMatrix4(m2), d }); }
   }
+  /** Where the arms, the head, the back and the glass are now, as thick lines in the casino. */
+  solids(): Solid[] {
+    const L = this.lines, B = this.bones, at = (v: THREE.Vector3, i: number) => v.setFromMatrixPosition(B[i]!.matrixWorld); if (!L.length) for (let i = 0; i < 9; i++) L.push({ a: new THREE.Vector3(), b: new THREE.Vector3(), r: [0.03, 0.036, 0.048, 0.03, 0.036, 0.048, 0.14, 0.1, 0][i]! });
+    [B_ARM_L, B_ARM_R].forEach((s, i) => { const h = B[s + 2]!; at(L[i * 3]!.a, s + 2); L[i * 3]!.b.copy(i ? REST_R : REST_L).multiplyScalar(0.16).applyMatrix4(h.matrixWorld); at(L[i * 3 + 1]!.a, s + 1); at(L[i * 3 + 1]!.b, s + 2); at(L[i * 3 + 2]!.a, s); at(L[i * 3 + 2]!.b, s + 1); });
+    at(L[6]!.a, B_HIPS); at(L[6]!.b, B_CHEST).y += 0.1; at(L[7]!.a, B_HEAD); L[7]!.b.set(0, 0.14, 0.02).applyMatrix4(B[B_HEAD]!.matrixWorld); const g = this.drink, on = g && g.end < 0 && g.root.scale.x > 0.5; L[8]!.r = on ? g.size.r : 0; if (on) { L[8]!.a.set(0, 0, 0).applyMatrix4(g.root.matrixWorld); L[8]!.b.set(0, g.size.h, 0).applyMatrix4(g.root.matrixWorld); }
+    return L;
+  }
+  private lines: Solid[] = [];
   /** Keeps a hand on this side of the walls: first the fingers turn away, then the hand gives way. `held`: how far a cigarette sticks out behind the hand. */
   private stay(T: THREE.Vector3, F: THREE.Vector3, N: THREE.Vector3, long: number, held: number) {
     F.normalize(); for (let i = 0; i < 2; i++) for (const { n, d } of this.inner) {
@@ -439,9 +450,9 @@ if (skW > .5) { vec3 li = reflectedLight.directDiffuse / max(diffuseColor.rgb, v
     d.normalize();
     const c = (l1 * l1 + len * len - l2 * l2) / (2 * l1 * len), s = Math.sqrt(Math.max(0, 1 - c * c));
     const p = v2.copy(pole).addScaledVector(d, -pole.dot(d)).normalize();
-    for (const w of this.inner) { // an elbow that would go through a wall comes down and in, no more than it has to
-      const room = w.d - 0.06 - w.n.dot(S) - w.n.dot(d) * c * l1, out = (q: THREE.Vector3) => w.n.dot(q) * s * l1 - room; if (out(p) <= 0) continue;
-      const low = v5.copy(w.n).multiplyScalar(-0.9); low.y -= 0.8; low.addScaledVector(d, -low.dot(d)).normalize(); let a0 = 0, a1 = 1; for (let i = 0; i < 6; i++) { const m = (a0 + a1) / 2; if (out(v4.copy(p).lerp(low, m).normalize()) > 0) a0 = m; else a1 = m; } p.lerp(low, a1).normalize();
+    const from = v0.set(0, 0, 0); for (let t = 0; t < 3; t++) for (const w of this.inner) { // an elbow that would go through a wall comes down and in, no more than it has to; between several walls it looks for the way that suits them all
+      const room = w.d - 0.07 - w.n.dot(S) - w.n.dot(d) * c * l1, out = (q: THREE.Vector3) => w.n.dot(q) * s * l1 - room; if (out(p) <= 0.001) continue;
+      from.add(w.n); const low = v5.copy(from).normalize().multiplyScalar(-0.9); low.y -= 0.8; low.addScaledVector(d, -low.dot(d)).normalize(); let a0 = 0, a1 = 1; for (let i = 0; i < 6; i++) { const m = (a0 + a1) / 2; if (out(v4.copy(p).lerp(low, m).normalize()) > 0) a0 = m; else a1 = m; } p.lerp(low, a1).normalize();
     }
     const d1 = v3.copy(d).multiplyScalar(c).addScaledVector(p, s).normalize();
     const d2 = v4.copy(d).multiplyScalar(len).addScaledVector(d1, -l1).normalize();
@@ -456,7 +467,7 @@ if (skW > .5) { vec3 li = reflectedLight.directDiffuse / max(diffuseColor.rgb, v
   }
 
   update(dt: number) {
-    this.t += dt;
+    this.t += dt; this.age += dt;
     // A gesture: how much of it there is now, and what the back and the head do in it.
     let em = this.em, e = 0, eLean = 0, ePitch = 0, eYaw = 0, eRoll = 0; const et = (this.emT += dt);
     const late = this.pose === 'sit' && em && DANCES[em] ? WAY / 1.1 : 0; /* the time to sit down again */ if (em) { const D = EMOTES[em] + late; if (et >= D || this.pose === 'walk') em = this.em = null; else { e = Math.max(0, Math.min(1, et * 4.5, (D - et) * 4)); e = e * e * (3 - 2 * e); } }

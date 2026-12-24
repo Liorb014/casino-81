@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { GAMES, SEATS, besideChair, freeSide, sideRoom } from '../shared/layout.ts';
-import { makeWay } from '../src/three/space.ts';
+import { giveRoom, makeWay } from '../src/three/space.ts';
 import { hips, withThigh, type Skin } from '../src/three/hips.ts';
 
 
@@ -26,4 +26,9 @@ test('a glass and an ashtray stand on their own side of the table', () => {
 });
 test('people behind a chair make way for its dancer, and nobody else moves', () => {
   expect(makeWay(0, -0.5, { x: 0, z: 0 }, 0)).toEqual([-0, -0.35]); expect(makeWay(1, -0.5, { x: 0, z: 0 }, 0)).toEqual([0, 0]); expect(makeWay(0, -1, { x: 0, z: 0 }, 0)).toEqual([0, 0]);
+});
+test('two neighbours get a wall half way, there from the first moment', () => {
+  const one = (x: number, build: number, smoke = false) => ({ walls: new Map(), fresh: true, pose: 'sit', up: false, smoke: smoke || null, drink: null, tall: 1, look: { build }, root: { position: { x, y: 0, z: 0 }, rotation: { y: 0 } }, floor(v: any) { return v.set(x, 0, 0); } }) as any;
+  const a = one(0, 0), b = one(0.6, 0), c = one(1.2, 3), d = one(1.8, 1, true); giveRoom([a, b, c, d].map((p, i) => ({ id: i + 1, p })), 0.016);
+  expect(a.walls.get(2)).toMatchObject({ x: 1, d: 0.3, k: 1 }); expect(b.walls.get(1).d).toBeCloseTo(0.3); expect(b.walls.get(3).d).toBeLessThan(0.3); expect(b.walls.get(3).d + c.walls.get(2).d).toBeCloseTo(0.6); expect(d.walls.get(3).d).toBeCloseTo(0.3); // beside an ashtray the wall stays in the middle
 });
