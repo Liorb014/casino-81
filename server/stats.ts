@@ -1,4 +1,4 @@
-/** How many are in the casino now, for the owner: a line in the log whenever it changes, and the same numbers at /api/stats for whoever has the key. Counts only, never a name. */
+/** Who is in the casino now, for the owner: a line in the log, which only the owner can read, whenever it changes, and the same numbers, never the names, at /api/stats for whoever has the key. */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Casino } from './casino.ts';
@@ -14,6 +14,9 @@ function memory() {
   const read = (...f: string[]) => { for (const x of f) try { const v = readFileSync(x, 'utf8').trim(); if (/^\d+$/.test(v) && Number(v) < 2 ** 50) return Number(v); } catch { /* not this kind of machine */ } return null; }, mb = (b: number) => Math.round(b / 1048576);
   const used = read('/sys/fs/cgroup/memory.current', '/sys/fs/cgroup/memory/memory.usage_in_bytes'), limit = read('/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes'); return { memoryMb: mb(used ?? process.memoryUsage().rss), memoryLimitMb: limit === null ? null : mb(limit) };
 }
+
+/** Names for the log, as a JSON list, 50 at most. Quotes in a name are escaped, and so is everything invisible (line breaks, right-to-left marks), so no name can break the line or look like another part of it. */
+export const logNames = (names: string[]) => JSON.stringify(names.slice(0, 50)).replace(/(?! )[\p{C}\p{Z}]/gu, (c) => [...Array(c.length).keys()].map((i) => '\\u' + c.charCodeAt(i).toString(16).padStart(4, '0')).join(''));
 
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 /** Without a key of its own, this server asks OilToFly, which has it (STATS_FROM), whether a key is the owner's, and remembers the answer for a while. Nothing is stored but a hash in memory. */
@@ -38,8 +41,10 @@ export class Stats {
   }
   /** The sign-in pages open now, by their random ids, and when each last said so. */
   openPages(): ReadonlyMap<string, number> { this.now(); return this.here; }
-  /** Writes "[stats] rooms=N players=M" when either number changed since the last line. */
-  log(write: (line: string) => void = console.log) { const { rooms, players } = this.now(), now = `rooms=${rooms} players=${players}`; if (now === this.last) return false; this.last = now; write(`[stats] ${now}`); return true; }
+  /** Writes `[stats] rooms=N players=M names=["Ann","Ben"]` when a number or a name changed since the last line. */
+  log(write: (line: string) => void = console.log) {
+    const { rooms, players } = this.now(), names = [...this.casino.players.values()].filter((p) => p.conn).map((p) => p.name).sort(), now = `rooms=${rooms} players=${players}` + (players ? ` names=${logNames(names)}` : ''); if (now === this.last) return false; this.last = now; write(`[stats] ${now}`); return true;
+  }
   /** A page at the sign-in form says it is open, or that it has gone in. Only a random id. */
   visitor(id: unknown, gone: boolean) { if (typeof id !== 'string' || !/^[\w-]{8,64}$/.test(id)) return false; if (gone) this.here.delete(id); else if (this.here.has(id) || this.here.size < HERE_MAX) this.here.set(id, Date.now()); return true; }
   async answer(method: string | undefined, authorization: string | undefined): Promise<{ status: number; headers: Record<string, string>; body?: string }> {
