@@ -55,7 +55,7 @@ export function createApp({ store, dist, rng, tickMs = 60, entries: entryOptions
   const stats = new Stats(casino);
   // The entry history on the owner's activity page: a player is in from signing in until nobody is looking any more.
   const entries = new EntryLog({ game: 'casino', headers: () => ({ 'X-Entry-Proof': makeProof() }), ...entryOptions });
-  entries.start(() => ({ players: [...casino.players.values()].filter((p) => p.conn && !p.goneAt).map((p) => ({ key: p.id, seat: {} })), tabs: stats.openPages() }));
+  entries.start(() => ({ players: [...casino.players.values()].filter((p) => p.conn && !p.goneAt).map((p) => ({ key: p.id, seat: {}, name: p.name })), tabs: stats.openPages() }));
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     if (path === '/api/stats') { const a = await stats.answer(req.method, req.headers.authorization); res.writeHead(a.status, a.headers); res.end(a.body); return; }
     if (path === '/api/entry-proof') { res.writeHead(isOurProof(new URL(req.url!, 'http://localhost').searchParams.get('proof')) ? 204 : 404, { 'cache-control': 'no-store' }); res.end(); return; }
