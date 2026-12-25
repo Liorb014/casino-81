@@ -11,6 +11,8 @@ A 3D casino for phones and computers that people play together, with play chips 
 - **Tables:** there is no limit in the code on how many people can be in. When the last free chair in a game is taken, another table opens and the wing gets longer. Anyone can open a table of their own against the dealer.
 - **Blackjack together:** anyone at the table can put chips on a hand whose player has already bet. They win or lose with it and never see its cards.
 
+More of my projects are in [my portfolio](https://liorb014.github.io/).
+
 ## Run it
 
 ```
