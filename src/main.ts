@@ -1,7 +1,7 @@
 import '@fontsource-variable/rubik';
 import './style.css';
 import * as THREE from 'three';
-import { BJ, GAMES, PLAZA_Z, SEATS, WINGS, aisleOf, type Game } from '../shared/layout.ts';
+import { BJ, GAMES, PLAZA_Z, SEATS, WINGS, aisleOf, walkable, type Game } from '../shared/layout.ts';
 import { AGES, EYES, EYE_SHAPES, HEIGHTS, BEARDS, BUILDS, CHINS, COLORS, EXTRAS, FACES, HAIRS, HAIR_COLORS, OUTFITS, SKINS, STACHES, randomLook, type Look } from '../shared/look.ts';
 import { rankOf } from '../shared/cards.ts';
 import { TIERS, capOf, MAX_X } from '../shared/crash.ts';
@@ -47,7 +47,7 @@ const walkIn = () => { const b = me(); if (b && !b.pub.table && b.p.root.positio
 /** Where this player's character was, so that a page that the phone has closed in the background goes on from there. */
 let seated = false, resuming = false, hiddenAt = 0;
 function keepPlace() {
-  const b = me(), t = mine(); if (!b || W.view.intro || W.view.mirror) return; const p = b.p.root.position, q = t && b.pub.table ? aisleOf(t.info.game, t.info.idx, b.tx, b.tz) : { x: p.x, z: p.z, ry: b.p.root.rotation.y };
+  const b = me(), t = mine(); if (!b || W.view.intro) return; const p = b.p.root.position, q = t && b.pub.table ? aisleOf(t.info.game, t.info.idx, b.tx, b.tz) : { x: p.x, z: p.z, ry: b.p.root.rotation.y };
   localStorage.setItem('place', JSON.stringify({ id: W.me, x: +q.x.toFixed(2), z: +q.z.toFixed(2), ry: +q.ry.toFixed(2), t: Date.now() }));
 }
 function resume() {
@@ -98,7 +98,7 @@ function here(gone = false) { if (gone && !visiting) return; if (!gone && (signe
 setInterval(() => here(), 30_000);
 /** A few made-up guests, so the casino behind the sign-in form isn't empty. They exist only on this screen. */
 function demo() {
-  W.crowd.clear(); W.me = 0; W.view.drift = true; W.view.look(false); W.view.mode = 'float';
+  W.crowd.clear(); W.me = 0; W.view.drift = true; W.dressing(null); W.view.mode = 'float';
   const list: typeof tables = []; let id = -1; for (const g of GAMES) for (let i = 0; i < WINGS[g].minTables; i++) list.push([id--, g, i, 0, 0, 5]); W.setTables(list);
   let s = 11; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647), p = (n: number, o: Partial<Pub>) => W.crowd.upsert({ id: -100 - n, name: '', look: randomLook(r), x: 0, z: 0, ry: 0, table: 0, seat: -1, stand: -1, mode: 'eyes', away: false, ...o }, false);
   [[4, 3, 1], [4.8, 3.6, -2.2], [-4.2, -3, 0.6], [-3.6, -3.9, -0.8], [5.5, -4.6, 2], [-6, 4, 1.4]].forEach(([x, z, ry], i) => p(i, { x, z, ry })); [[-1, 1], [-1, 3], [-2, 2], [-5, 1], [-5, 3], [-7, 3], [-9, 2], [-10, 4]].forEach(([t, seat], i) => p(20 + i, { table: t, seat }));
@@ -398,22 +398,24 @@ const NAMES = { age: ['צעיר', 'שנות השלושים', 'שנות החמי�
 /** The look being chosen now, and one that was saved while the connection was away. A new connection makes a new body, which has to be dressed again. */
 let editing: Look | null = null, unsaved: Look | null = null;
 const same = (a: Look, b: Look) => (Object.keys(b) as (keyof Look)[]).every((k) => a[k] === b[k]);
-const dress = () => { const b = me(), l = editing ?? unsaved; if (b && l) b.p.setLook({ ...l }); };
+const dress = () => { const b = me(); if (editing) W.fit?.p.setLook({ ...editing }); if (b && unsaved) b.p.setLook({ ...unsaved }); };
 function lookSheet(first: boolean) {
   const b = me(); if (!b) return; const L: Look = { ...(unsaved ?? b.pub.look) }, rows: [keyof Look, string, number][] = [['body', 'דמות', 2], ['age', 'גיל', AGES], ['height', 'גובה', HEIGHTS.length], ['build', 'מבנה גוף', BUILDS], ['face', 'פנים', FACES], ['chin', 'סנטר', CHINS], ['shape', 'צורת עיניים', EYE_SHAPES], ['eyes', 'צבע עיניים', EYES.length], ['skin', 'גוון עור', SKINS.length], ['hair', 'שיער', HAIRS], ['hairColor', 'צבע שיער', HAIR_COLORS.length], ['beard', 'זקן', BEARDS], ['stache', 'שפם', STACHES], ['outfit', 'בגדים', OUTFITS], ['color', 'צבע בגדים', COLORS.length], ['extra', 'תוספת', EXTRAS]];
   const val = (k: keyof Look) => (k === 'eyes' ? `<i class="sw" style="background:${EYES[L.eyes]}"></i>` : k === 'skin' ? `<i class="sw" style="background:${SKINS[L.skin]}"></i>` : k === 'hairColor' ? `<i class="sw" style="background:${HAIR_COLORS[L.hairColor]}"></i>` : k === 'color' ? `<i class="sw" style="background:${COLORS[L.color]}"></i>` : tr(k === 'outfit' && L.outfit === 3 && L.body ? 'שמלה' : NAMES[k as 'hair'][L[k]]!)), [pv, nx] = en ? ['‹', '›'] : ['›', '‹'];
   const hide = [bottom, stick, modes, joinBtn, lineBtn, seats, social.pill];
   const s = sheet(tr(first ? 'איך תיראו בקזינו?' : 'הדמות שלי'), rows.map(([k, n]) => `<div class="pick" data-p="${k}"><span>${tr(n)}</span><button class="btn" data-k="${k}" data-d="-1" aria-label="${tr(n)}, ${tr('הקודם')}">${pv}</button><b data-v="${k}">${val(k)}</b><button class="btn" data-k="${k}" data-d="1" aria-label="${tr(n)}, ${tr('הבא')}">${nx}</button></div>`).join('') + `<div class="row stay"><button class="btn" data-rnd>🎲 ${tr('רנדומלי')}</button><button class="btn go" data-ok>${tr(first ? 'להיכנס לקזינו' : 'שמירה')}</button></div>`, (d) => {
     if ('ok' in d) { unsaved = { ...L }; net.send({ t: 'look_as', look: L }); closeSheet(); return; } if ('rnd' in d) { Object.assign(L, randomLook()); W.view.faceUp = false; } else { const k = d['k'] as keyof Look, n = rows.find((r) => r[0] === k)![2]; (L as any)[k] = (L[k] + Number(d['d']) + n) % n; W.view.faceUp = ['face', 'chin', 'beard', 'stache', 'hair', 'hairColor', 'skin', 'extra', 'eyes', 'shape', 'age'].includes(k); if (k === 'eyes' || k === 'shape' || k === 'age' || k === 'face' || k === 'chin' || k === 'beard' || k === 'stache') W.view.front(); } manly(); dress(); s.querySelectorAll<HTMLElement>('[data-v]').forEach((x) => (x.innerHTML = val(x.dataset['v'] as keyof Look)));
-  }, () => { editing = null; clearInterval(turning); turner.remove(); W.view.look(false); W.view.pad.side = 0; for (const x of hide) x.style.visibility = ''; const now = me(); if (now) now.p.setLook({ ...(unsaved ?? now.pub.look) }); if (first) walkIn(); draw(); }, { dim: false, cls: 'look', keep: true });
+  }, () => { editing = null; clearInterval(turning); turner.remove(); dark(); W.dressing(null); W.view.pad.side = 0; for (const x of hide) x.style.visibility = ''; const now = me(); if (now && !same(now.p.look, unsaved ?? now.pub.look)) now.p.setLook({ ...(unsaved ?? now.pub.look) }); if (first) walkIn(); draw(); }, { dim: false, cls: 'look', keep: true });
   function manly() { for (const k of ['beard', 'stache']) s.querySelector<HTMLElement>(`[data-p=${k}]`)!.hidden = L.body === 1; } manly();
-  for (const x of hide) x.style.visibility = 'hidden'; editing = L; W.view.look(true); const shade = s.previousElementSibling as HTMLElement, F = new Map<number, [number, number]>(); let gap = 0; shade.style.touchAction = 'none';
+  for (const x of hide) x.style.visibility = 'hidden'; editing = L; dark(); W.dressing(L); const shade = s.previousElementSibling as HTMLElement, F = new Map<number, [number, number]>(); let gap = 0; shade.style.touchAction = 'none';
   shade.addEventListener('pointerdown', (e) => { shade.setPointerCapture(e.pointerId); F.set(e.pointerId, [e.clientX, e.clientY]); gap = 0; }); for (const e of ['pointerup', 'pointercancel'] as const) shade.addEventListener(e, (x) => { F.delete(x.pointerId); gap = 0; });
   shade.addEventListener('pointermove', (e) => { const p = F.get(e.pointerId); if (!p) return; const dx = e.clientX - p[0]; p[0] = e.clientX; p[1] = e.clientY; if (F.size === 1) W.view.drag(dx, 0, innerHeight); else { const [a, b] = [...F.values()], d = Math.hypot(a![0] - b![0], a![1] - b![1]); if (gap && Math.abs(gap / d - 1) > 0.06) { W.view.zoom(gap / d); gap = d; } gap ||= d; } });
   shade.addEventListener('wheel', (e) => W.view.zoom(e.deltaY > 0 ? 1.08 : 0.925), { passive: true });
   W.view.pad.side = innerWidth > innerHeight ? 0.2 : 0; W.view.pad.bottom = Math.min(0.55, s.offsetHeight / innerHeight);
   turner.style.setProperty('--up', s.offsetHeight + 'px'); ui.append(turner);
 }
+/** The picture comes up out of the dark after it has moved to another room. */
+const veil = el('<div id="veil"></div>'); document.body.insertBefore(veil, ui); const dark = () => { veil.classList.remove('on'); void veil.offsetWidth; veil.classList.add('on'); };
 /** Two buttons beside the character that turn it; holding one keeps turning. */
 const turner = el<HTMLDivElement>(`<div id="turner"><button class="icon glass" data-t="-1">${I.turnL}</button><button class="icon glass" data-t="1">${I.turnR}</button></div>`); let turning = 0;
 turner.querySelectorAll<HTMLButtonElement>('button').forEach((x) => {
@@ -479,7 +481,7 @@ addEventListener('resize', () => { if (!W) return; W.resize(); W.update(0.001, p
   const load = el('<div id="load">' + tr('פותחים את הקזינו…') + '</div>'); document.body.append(load);
   try {
     await Promise.all([loadPeople(), document.fonts.load(`700 40px ${FONT}`, 'אב'), document.fonts.load(`700 40px ${FONT}`, 'AB'), document.fonts.load(`800 40px ${FONT}`, 'אב12')]);
-    W = new World(gl); W.lobby.onDoor = () => { if (W.view.cam.position.distanceTo(new THREE.Vector3(0, 1.6, PLAZA_Z)) < 9) sound.door(); }; W.view.onIntro = (k) => { if (k === 'greet') { W.lobby.greet(); say(tr('ערב טוב, {0}. ברוכים הבאים!', me()?.pub.name ?? ''), 'win', 3200); } }; W.onWalk = (x, z, ry) => { const n = performance.now(); if (n - sentAt < 110) return; if (Math.hypot(x - sent[0]!, z - sent[1]!) < 0.02 && Math.abs(ry - sent[2]!) < 0.05) return; sentAt = n; sent = [x, z, ry]; net.send({ t: 'move', x: +x.toFixed(2), z: +z.toFixed(2), ry: +ry.toFixed(2) }); };
+    W = new World(gl); W.lobby.onDoor = () => { if (W.view.cam.position.distanceTo(new THREE.Vector3(0, 1.6, PLAZA_Z)) < 9) sound.door(); }; W.view.onIntro = (k) => { if (k === 'greet') { W.lobby.greet(); say(tr('ערב טוב, {0}. ברוכים הבאים!', me()?.pub.name ?? ''), 'win', 3200); } }; W.onWalk = (x, z, ry) => { const n = performance.now(); if (n - sentAt < 110) return; if (Math.hypot(x - sent[0]!, z - sent[1]!) < 0.02 && Math.abs(ry - sent[2]!) < 0.05) return; sentAt = n; sent = [x, z, ry]; const X = +x.toFixed(2), Z = +z.toFixed(2), ok = walkable(X, Z, W.view.places); /* right beside a wall, a rounded place can be just inside it */ net.send({ t: 'move', x: ok ? X : x, z: ok ? Z : z, ry: +ry.toFixed(2) }); };
     (window as any).casino = { W, net, tap, setMode, ray, lost }; const who = await api('me').catch(() => ({ user: null }));
     if (who.user) { demo(); enter(); } else showLogin(); requestAnimationFrame(loop); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); setTimeout(() => { load.style.opacity = '0'; setTimeout(() => load.remove(), 500); }, 150);
   } catch (e) { console.error(e); load.textContent = tr('המכשיר הזה לא מצליח להציג תלת ממד. נסו לעדכן את הדפדפן.'); }

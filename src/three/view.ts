@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { settings } from '../settings.ts';
-import { BJ, DOOR_W, GAMES, LOBBY_X, LOBBY_Z, PLAZA_X, PLAZA_Z, RL, WING_HALF, bjPoint, inWing, pkPoint, slotX, walkable, wingLength, type Game } from '../../shared/layout.ts';
+import { BJ, DOOR_W, GAMES, LOBBY_X, LOBBY_Z, PLAZA_X, PLAZA_Z, RL, WINGS, WING_HALF, bjPoint, byPillar, inWing, nearWalk, pkPoint, slotX, tablePose, toLocal, walkable, wingLength, type Game } from '../../shared/layout.ts';
 import { PLAZA_H, WING_H } from './hall.ts';
 import type { Body } from './crowd.ts';
+import type { Person } from './people.ts';
 import { SCREEN, TOP_Y, pokerMid, type TableView } from './tables.ts';
 import { ARC } from './textures.ts';
 
@@ -34,8 +35,8 @@ export class View {
   get third() { return this.mode === 'eyes' && this.orbit > 0.55 && !this.mirror && !this.drift; }
   private pull = 0; private over = 0; private watch: TableView | undefined;
   private turn = 0; /** Behind a seated player the camera turns around a point this far in front of them, at this height, so that they don't hide the game. */ seatAt: [number, number] = [0, 1.36];
-  /** While choosing how the character looks, the camera stands in front of it. */
-  mirror = false;
+  /** While choosing how the character looks, the camera stands in front of its double in the dressing room. */
+  mirror = false; model: Person | null = null; /** The next picture is somewhere else altogether: no smooth move there, it would go through walls. */ cut = false;
   /** Coming in from the street: the character walks through the lobby by itself until a finger takes over. `door` is how far the doors are open. */
   intro = 0; door: () => number = () => 1; onIntro: (what: 'greet' | 'in') => void = () => {};
   walkIn() { this.intro = 1; this.mode = 'eyes'; this.yaw = Math.PI; this.pitch = 0.02; this.blend(); }
@@ -67,12 +68,20 @@ export class View {
     else if (this.mode === 'float') { const d = new THREE.Vector3(0, 0, -1).applyQuaternion(this.cam.quaternion).multiplyScalar((1 - f) * 5); this.fly.add(d); this.clampFly(); }
     else { const was = this.third; if (was || f > 1) this.orbit = THREE.MathUtils.clamp((was ? this.orbit : this.fov >= 66 ? 0.56 : 0.3) * f, 0.3, 4.6); if (!this.third && !was) this.fov = THREE.MathUtils.clamp(this.fov * f, 36, 66); if (was !== this.third) this.blend(); }
   }
-  private inside(x: number, z: number) {
-    if (Math.abs(x) < PLAZA_X - 0.4 && Math.abs(z) < PLAZA_Z - 0.4) return PLAZA_H - 0.6;
-    if (Math.abs(x) < LOBBY_X && z > PLAZA_Z - 0.5 && z < LOBBY_Z - 0.4) { if (z < PLAZA_Z + 0.4) return Math.abs(x) < DOOR_W - 0.25 && this.door() > 0.5 ? 2.9 : 0; return Math.abs(x) < LOBBY_X - 0.4 ? 4.1 : 0; }
-    for (const g of GAMES) { const a = inWing(g, x, z); if (a.along > -0.5 && a.along < wingLength(g, this.places[g]) - 0.5 && Math.abs(a.lat) < WING_HALF - 0.5) return WING_H - 0.5; }
+  /** How high the room is here, `m` away from any wall; 0 inside a wall and beyond it. */
+  private inside(x: number, z: number, m = 0.4) {
+    if (Math.abs(x) < PLAZA_X - m && Math.abs(z) < PLAZA_Z - m) return byPillar(x, z, 0.42 + m) ? 0 : PLAZA_H - 0.6;
+    if (Math.abs(x) < LOBBY_X && z > PLAZA_Z - m - 0.1 && z < LOBBY_Z - m) { if (z < PLAZA_Z + m) return Math.abs(x) < DOOR_W - 0.05 - m / 2 && this.door() > 0.5 ? 2.9 : 0; return Math.abs(x) < LOBBY_X - m ? 4.1 : 0; }
+    for (const g of GAMES) { const a = inWing(g, x, z); if (a.along > -m - 0.1 && a.along < wingLength(g, this.places[g]) - m && Math.abs(a.lat) < WING_HALF - m) return WING_H - 0.5; }
     return 0;
   }
+  /** Is this in a row of slot machines, or in the big wheel or screen behind a table? */
+  private solid(x: number, z: number, m: number) {
+    for (const g of ['slots', 'wheel', 'crash'] as const) { const w = WINGS[g], { along, lat } = inWing(g, x, z); if (along < 0 || Math.abs(lat) > WING_HALF) continue; const i = Math.round((along - w.first) / w.pitch); if (i < 0 || i * 2 >= this.places[g]) return false; const p = toLocal(tablePose(g, i * 2 + (lat > 0 ? 1 : 0)), x, z); return g === 'slots' ? Math.abs(p.x) < 1.87 + m && p.z < -0.1 + m && p.z > -1 - m : Math.abs(p.x) < (g === 'crash' ? 2.3 : 1.5) + m && p.z < -2.15 + m; }
+    return false;
+  }
+  /** How far one can go from here in this direction, up to `max`, before a wall, a pillar or a machine. */
+  private free(x: number, z: number, dx: number, dz: number, max: number) { const see = this.solid(x, z, 0.12); for (let d = 0; d < max; d += 0.05) if (!this.inside(x + dx * d, z + dz * d, 0.16) || (!see && this.solid(x + dx * d, z + dz * d, 0.12))) return Math.max(0, d - 0.05); return max; }
   private clampFly() { if (!this.inside(this.fly.x, this.fly.z)) { if (this.fly.z > PLAZA_Z && Math.abs(this.fly.x) < LOBBY_X) { this.fly.x = THREE.MathUtils.clamp(this.fly.x, -LOBBY_X + 0.6, LOBBY_X - 0.6); this.fly.z = THREE.MathUtils.clamp(this.fly.z, PLAZA_Z + 0.5, LOBBY_Z - 0.6); return void (this.fly.y = THREE.MathUtils.clamp(this.fly.y, 0.35, 4.1)); } this.fly.x = THREE.MathUtils.clamp(this.fly.x, -PLAZA_X + 1, PLAZA_X - 1); this.fly.z = THREE.MathUtils.clamp(this.fly.z, -PLAZA_Z + 1, PLAZA_Z - 1); } this.fly.y = THREE.MathUtils.clamp(this.fly.y, 0.35, this.inside(this.fly.x, this.fly.z)); }
 
   /** Backs away along `dir` until all the points are inside the free part of the screen. */
@@ -125,11 +134,11 @@ export class View {
 
   /** Behind the character, or wherever around it the finger has turned the camera to. It never goes through a wall. */
   /** In the mirror: come close to the face, while something on it is being chosen. */
-  faceUp = false; private nearFace = 0; /** How far the character in the mirror is turned, by the finger or the buttons. */ spin = 0; private spun = 0; private base = 0; private turned: THREE.Object3D | null = null;
+  faceUp = false; private nearFace = 0; /** How far the character in the mirror is turned, by the finger or the buttons. */ spin = 0; private spun = 0;
   /** Turns the character back to the front, the short way round. */
   front() { if (Math.cos(this.spin) < 0.4) this.spin = Math.round(this.spin / 6.28319) * 6.28319; }
   /** Starts or ends the mirror. */
-  look(on: boolean) { if (this.turned) this.turned.rotation.y = this.base; this.turned = null; this.mirror = on; this.spin = this.spun = 0; this.faceUp = false; this.blend(); }
+  look(model: Person | null) { if (!model && !this.mirror) return; this.model = model; this.mirror = !!model; this.spin = this.spun = 0; this.faceUp = false; this.nearFace = 0; this.cut = true; }
   private far = 0; private feet = new THREE.Vector3(); private dancer = new THREE.Vector3(); private jolt = 0;
   /** The table the player sits at was hit. */
   shake(k: number) { this.jolt = Math.max(this.jolt, k); }
@@ -139,18 +148,21 @@ export class View {
     // While the ball runs, the camera looks over to the roulette wheel.
     const g = this.watch, go = sit && g && g.info.game === 'roulette' && g.msg && (g.msg.s.phase === 'spin' || (g.shown >= 0 && g.shown < 2.5)) ? 1 : 0, board = sit && g && g.info.game === 'roulette' && g.shown >= 2.5 ? 1 : 0; this.over += (board - this.over) * Math.min(1, dt * 1.5); this.pull += (go - this.pull) * Math.min(1, dt * 1.7); if (g && this.pull > 0.005) { const w = g.world(RL.wheelX, 1.42, 0); at.lerp(w, this.pull * 0.97); d *= 1 + this.pull * 0.08; }
     if (g && this.over > 0.005) { const w = g.world(RL.gridX + RL.cell * 6, 1.0, RL.gridZ + RL.cellH * 2.6), c = cp - 0.34 * this.over; at.lerp(w, this.over * 0.85); dir.set(Math.sin(this.yaw) * Math.cos(c), Math.sin(c), Math.cos(this.yaw) * Math.cos(c)); d *= 1 + this.over * 0.36; }
-    for (; d > 0.7; d -= 0.12) { const x = at.x - dir.x * d, z = at.z - dir.z * d, h = this.inside(x, z); if (h && at.y - dir.y * d < h) break; }
-    this.turn = this.turn ? (d < this.turn ? d : this.turn + (d - this.turn) * Math.min(1, dt * 4)) : d; this.pos.copy(at).addScaledVector(dir, -this.turn); if (this.pos.y < 0.3) this.pos.y = 0.3; this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(at); this.q.copy(this.want.quaternion); this.eyeY = sit ? 1.5 : 1.68;
+    // A wall is a wall: the camera goes only as far back as there is room. Where that is very little, it goes up and looks over the character's head, instead of coming too close.
+    let ahead = 0;    const flat = Math.hypot(dir.x, dir.z), sx = -dir.x / flat, sz = -dir.z / flat, room = this.free(at.x, at.z, sx, sz, d * flat); this.turn = this.turn && !this.cut ? (room < this.turn ? room : this.turn + (room - this.turn) * Math.min(1, dt * 4)) : room;
+    if (this.turn < d * flat - 0.001) { ahead = 1 - this.turn / (d * flat); const near = Math.min(d, 1), c = Math.max(0.17, Math.min(flat, this.turn / near)); d = this.turn / c; if (c < flat) dir.set(-sx * c, -Math.sqrt(1 - c * c), -sz * c); }
+    for (let e = 0.3; e < d; e += 0.05) { const h = this.inside(at.x - dir.x * e, at.z - dir.z * e, 0.12); if (h && at.y - dir.y * e > h) { d = e; break; } } // nor through a ceiling, or the wall above a door
+    this.pos.copy(at).addScaledVector(dir, -d); if (this.pos.y < 0.3) this.pos.y = 0.3; this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(at.x - sx * 1.9 * ahead, at.y - 0.35 * ahead, at.z - sz * 1.9 * ahead); this.q.copy(this.want.quaternion); this.eyeY = sit ? 1.5 : 1.68;
     me.p.headYaw = 0; me.p.headPitch = 0; return 62;
   }
   update(dt: number, me: Body | undefined, table: TableView | undefined, walkTo: (x: number, z: number, ry: number) => void) {
     if (this.glide.x || this.glide.y) { const g = this.glide; if (this.mode === 'close') g.x = g.y = 0; else this.drag(g.x * dt, g.y * dt, innerHeight); const k = Math.exp(-dt * 7.5); g.x *= k; g.y *= k; if (Math.hypot(g.x, g.y) < 14) g.x = g.y = 0; }
     let fov = this.fov; const e = new THREE.Euler(0, 0, 0, 'YXZ'); this.moving = false;
     if (this.drift) { this.dt += dt; const a = this.dt * 0.22; this.pos.set(Math.sin(a) * 0.7, 1.75 + Math.sin(a * 0.7) * 0.12, PLAZA_Z + 5.9 - Math.cos(a * 0.6) * 0.5); this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(0, 2.05, PLAZA_Z); this.q.copy(this.want.quaternion); fov = this.cam.aspect < 1 ? 62 : 56; }
-    else if (this.mirror && me) {
+    else if (this.mirror && this.model) {
       // The character stands in the part of the screen that the list leaves free: all of it beside the list, or down to the waist above it.
-      const r = me.p.root; if (this.turned !== r) { this.turned = r; this.base = r.rotation.y; } const f = this.base; this.spun += (this.spin - this.spun) * Math.min(1, dt * 14); r.rotation.y = f + this.spun; const wide = this.pad.side > 0, lo = wide ? 0.04 : this.pad.bottom, hi = wide ? 0.04 : 64 / innerHeight, n = (this.nearFace += ((this.faceUp ? 1 : 0) - this.nearFace) * Math.min(1, dt * 5)), tall = (wide ? 1.95 : 1.0) * (1 - n) + 0.52 * n, mid = (wide ? 0.93 : 1.42) * (1 - n) + 1.665 * n, span = tall / (1 - lo - hi), d = span / 2 / Math.tan((44 * Math.PI) / 360);
-      this.pos.set(r.position.x + Math.sin(f) * d, mid - ((lo - hi) * span) / 2, r.position.z + Math.cos(f) * d); this.q.setFromEuler(e.set(0, f, 0)); fov = 44; me.p.headYaw = 0; me.p.headPitch = 0;
+      const r = this.model.root, o = r.parent!.position, k = this.model.tall; this.spun += (this.spin - this.spun) * Math.min(1, dt * 14); r.rotation.y = this.spun; const wide = this.pad.side > 0, lo = wide ? 0.04 : this.pad.bottom, hi = wide ? 0.04 : 64 / innerHeight, n = (this.nearFace += ((this.faceUp ? 1 : 0) - this.nearFace) * Math.min(1, dt * 5)), tall = (wide ? 1.98 * Math.max(1, k) : 1.0) * (1 - n) + 0.52 * n, mid = (wide ? 0.95 * Math.max(1, k) : 1.42 * k) * (1 - n) + 1.665 * k * n, span = tall / (1 - lo - hi), d = span / 2 / Math.tan((44 * Math.PI) / 360);
+      this.pos.set(o.x, mid - ((lo - hi) * span) / 2, o.z + d); this.q.identity(); fov = 44;
     }
     else if (this.mode === 'close' && table && me && this.cine && me.p.line && me.p.line.t < 8.8) {
       // Close to the game the character isn't in the picture, so for the line the camera goes to its side, and then to its face.
@@ -158,7 +170,10 @@ export class View {
       this.pos.copy(from); this.want.up.set(0, 1, 0); this.want.position.copy(from); this.want.lookAt(to); this.q.copy(this.want.quaternion); fov = this.cam.aspect < 1 ? 60 : 50; me.p.headYaw = me.p.headPitch = 0;
     }
     else if (this.facing && me && me.path.length === 0 && Math.hypot(this.stick.x, this.stick.y) < 0.08) {
-      this.self -= dt; if (this.self <= 0) this.blend(); const r = me.p.root, sit = me.p.pose === 'sit', slot = table?.info.game === 'slots', L = (x: number, y: number, z: number) => r.localToWorld(new THREE.Vector3(x, y, z)), far = this.cam.aspect < 1 ? 1.25 : 1; this.pos.copy(slot ? L(0.75, 1.5, 0.62) : sit ? L(0.42 * far, 1.58, 1.35 * far) : L(0.6 * far, 1.62, 2.1 * far)); this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(L(0, sit ? 1.3 : 1.2, 0.05)); this.q.copy(this.want.quaternion); fov = 54; me.p.headYaw = me.p.headPitch = 0;
+      this.self -= dt; if (this.self <= 0) this.blend(); const r = me.p.root, sit = me.p.pose === 'sit', slot = table?.info.game === 'slots', L = (x: number, y: number, z: number) => r.localToWorld(new THREE.Vector3(x, y, z)), far = this.cam.aspect < 1 ? 1.25 : 1; if (slot || sit) this.pos.copy(slot ? L(0.75, 1.5, 0.62) : L(0.42 * far, 1.58, 1.35 * far));
+      else { // in front of somebody who stands facing a wall there may be no room: then from the side that has it
+        let best = -1; for (const a of [0.28, -0.28, 0.75, -0.75, 1.2, -1.2, 1.7, -1.7, 2.4, -2.4, 3.1]) { const w = r.rotation.y + a, l = this.free(r.position.x, r.position.z, Math.sin(w), Math.cos(w), 2.18 * far); if (l <= best + 0.15) continue; best = l; this.pos.set(r.position.x + Math.sin(w) * l, 1.62, r.position.z + Math.cos(w) * l); if (l > 2) break; }
+      } this.want.up.set(0, 1, 0); this.want.position.copy(this.pos); this.want.lookAt(L(0, sit ? 1.3 : 1.2, 0.05)); this.q.copy(this.want.quaternion); fov = 54; me.p.headYaw = me.p.headPitch = 0;
     }
     else if (this.mode === 'close' && table && me) { fov = this.close(table, me.pub.seat); this.shot = -1; }
     else if (this.mode === 'float' || !me) {
@@ -169,6 +184,7 @@ export class View {
       this.pos.copy(this.fly); this.q.setFromEuler(e.set(this.fpitch, this.fyaw + Math.PI, 0)); fov = 68;
     } else {
       const r = me.p.root, walkingIn = me.path.length > 0;
+      if (!me.pub.table && !walkingIn && !this.intro && !walkable(r.position.x, r.position.z, this.places)) { const q = nearWalk(r.position.x, r.position.z, this.places); r.position.x = me.tx = q.x; r.position.z = me.tz = q.z; } // never left standing in a wall
       if (this.intro && (me.pub.table || walkingIn || me.p.lining || me.p.root.position.z < 6.9 || Math.hypot(this.stick.x, this.stick.y) > 0.25)) { this.intro = 0; }
       if (this.intro) {
         const p = r.position, hold = p.z < PLAZA_Z + 3.1 && p.z > PLAZA_Z + 1.6 && this.door() < 0.86; if (this.intro === 1 && p.z < PLAZA_Z + 4.4) { this.intro = 2; this.onIntro('greet'); }
@@ -194,13 +210,14 @@ export class View {
       }
     }
     const c = this.cam;
-    if (this.k < 1) { this.k = Math.min(1, this.k + dt / 0.75); const s = this.k * this.k * (3 - 2 * this.k); c.position.lerpVectors(this.p0, this.pos, s); c.quaternion.slerpQuaternions(this.q0, this.q, s); c.fov = this.f0 + (fov - this.f0) * s; }
+    if (this.cut) { this.cut = false; this.k = 1; c.position.copy(this.pos); c.quaternion.copy(this.q); c.fov = fov; this.lift = this.slide = NaN; }
+    else if (this.k < 1) { this.k = Math.min(1, this.k + dt / 0.75); const s = this.k * this.k * (3 - 2 * this.k); c.position.lerpVectors(this.p0, this.pos, s); c.quaternion.slerpQuaternions(this.q0, this.q, s); c.fov = this.f0 + (fov - this.f0) * s; }
     else if (this.mode === 'close') { const s = 1 - Math.exp(-dt * (table?.info.game === 'roulette' ? 2.4 : 7)); c.position.lerp(this.pos, s); c.quaternion.slerp(this.q, s); c.fov += (fov - c.fov) * s; }
     else { c.position.copy(this.pos); c.quaternion.copy(this.q); c.fov = fov; }
     // An upright phone sees too little to the sides with the same lens.
     if (this.mode !== 'close' && !this.mirror && c.aspect < 1) c.fov = Math.min(84, c.fov * 1.12);
     // Buttons cover the bottom of the screen, so the middle of the picture moves up.
-    const lift = this.mode === 'close' && this.cine && me?.p.line && me.p.line.t < 8.8 ? this.pad.bottom * 0.5 : this.facing ? this.pad.bottom * 0.4 : this.mode === 'close' || this.drift ? 0 : this.mirror ? 0 : this.third ? Math.min(0.125, this.pad.bottom * 0.42) : this.pad.bottom * 0.42; this.lift += (lift - this.lift) * Math.min(1, dt * 6); this.slide += ((this.mirror ? this.pad.side : 0) - this.slide) * Math.min(1, dt * 6);
+    const lift = this.mode === 'close' && this.cine && me?.p.line && me.p.line.t < 8.8 ? this.pad.bottom * 0.5 : this.facing ? this.pad.bottom * 0.4 : this.mode === 'close' || this.drift ? 0 : this.mirror ? 0 : this.third ? Math.min(0.125, this.pad.bottom * 0.42) : this.pad.bottom * 0.42; const side = this.mirror ? this.pad.side : 0; this.lift = Number.isNaN(this.lift) ? lift : this.lift + (lift - this.lift) * Math.min(1, dt * 6); this.slide = Number.isNaN(this.slide) ? side : this.slide + (side - this.slide) * Math.min(1, dt * 6);
     const vw = innerWidth, vh = innerHeight; c.setViewOffset(vw, vh, Math.round(this.slide * vw), Math.round(this.lift * vh), vw, vh);
     if (this.jolt > 0.01) { c.position.y += Math.sin(performance.now() / 17) * 0.011 * this.jolt; c.position.x += Math.sin(performance.now() / 23) * 0.006 * this.jolt; this.jolt *= Math.exp(-dt * 9); }
     c.updateProjectionMatrix(); c.updateMatrixWorld();

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { GAMES, SEATS, WINGS, aisleOf, besideChair, fromWing, tablePose, toLocal, toWorld, type Game } from '../shared/layout.ts';
+import { GAMES, SEATS, WINGS, aisleOf, besideChair, fromWing, nearWalk, tablePose, toLocal, toWorld, walkable, type Game } from '../shared/layout.ts';
 import { route, taken, type Spot, type Standing } from '../shared/route.ts';
 
 const places = Object.fromEntries(GAMES.map((g) => [g, WINGS[g].minTables])) as Record<Game, number>;
@@ -23,4 +23,9 @@ test('from the lobby and from other wings the way is short and clear', () => {
 test('goes round somebody who stands on the way', () => {
   const t = hall[0]!, a = fromWing('blackjack', 4, 0), to = chair(t, 2), mid = { x: (a.x + to.x) / 2, z: (a.z + to.z) / 2 }; let p: Spot = a, best = 9;
   for (const q of route(a, to, places, hall, [mid])) { for (let k = 0; k <= 40; k++) best = Math.min(best, Math.hypot(p.x + ((q.x - p.x) * k) / 40 - mid.x, p.z + ((q.z - p.z) * k) / 40 - mid.z)); p = q; } expect(best).toBeGreaterThan(0.45);
+});
+test('a place in a wall or a pillar has a free one next to it, and every way out of a chair ends on the floor', () => {
+  for (const [x, z] of [[-34.6, 0], [22.6, 10.38], [9, 12], [0, 0], [60, 60], [3.4, 14]] as const) { const q = nearWalk(x, z, places); expect(walkable(q.x, q.z, places), `${x} ${z}`).toBe(true); }
+  expect(nearWalk(5, 5, places)).toEqual({ x: 5, z: 5 }); const q = nearWalk(-34.6, 0, places); expect(Math.hypot(q.x + 34.6, q.z)).toBeLessThan(2.5);
+  for (const g of GAMES) for (let i = 0; i < places[g]; i++) for (const s of SEATS[g]) { const w = toWorld(tablePose(g, i), s.x, s.z), a = aisleOf(g, i, w.x, w.z); expect(walkable(a.x, a.z, places), `${g} ${i}`).toBe(true); }
 });

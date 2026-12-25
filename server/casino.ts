@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { GAMES, SEATS, entrance, STANDS, WINGS, aisleOf, besideChair, tablePose, toWorld, walkable, type Game, type Pose } from '../shared/layout.ts';
+import { GAMES, SEATS, entrance, STANDS, WINGS, aisleOf, besideChair, nearWalk, tablePose, toWorld, walkable, type Game, type Pose } from '../shared/layout.ts';
 import { cleanLook, type Look } from '../shared/look.ts';
 import { BEER_MS, EMOJI, EMOTES, SHOT_MS, SIPS, SMOKE_MS } from '../shared/emotes.ts';
 import type { Store, User } from './store.ts';
@@ -124,16 +124,21 @@ export class Casino implements Bank {
         if (!empty || (own?.kept === t.id && (own.goneAt || now - own.backAt < 60_000))) { t.emptySince = 0; continue; } // a private table waits for the player who was away
         if (!t.emptySince) t.emptySince = now;
         const extra = t.solo === null && t.idx >= WINGS[g].minTables && spare > 1 && now - t.emptySince > 45_000;
-        if (extra || (t.solo !== null && now - t.emptySince > 4_000)) {
+        if ((extra || (t.solo !== null && now - t.emptySince > 4_000)) && !this.within(t)) {
           this.tables.delete(t.id); this.listDirty = true;
           if (t.solo === null) spare--;
         }
       }
     }
   }
-  places(): Record<Game, number> {
+  /** Would the wall close in on somebody, if this table went and its wing got shorter? Then the table waits until they have walked on. */
+  private within(t: Table) {
+    const now = this.places(), then = this.places(t); if (now[t.game] === then[t.game]) return false;
+    for (const p of this.players.values()) if (!p.table && walkable(p.x, p.z, now) && !walkable(p.x, p.z, then)) return true; return false;
+  }
+  places(without?: Table): Record<Game, number> {
     const o = {} as Record<Game, number>;
-    for (const g of GAMES) o[g] = Math.max(WINGS[g].minTables, ...this.of(g).map((t) => t.idx + 1));
+    for (const g of GAMES) o[g] = Math.max(WINGS[g].minTables, ...this.of(g).filter((t) => t !== without).map((t) => t.idx + 1));
     return o;
   }
   private list() { return { t: 'tables', list: [...this.tables.values()].map((t) => [t.id, t.game, t.idx, t.solo ?? 0, t.people().length, t.freeSeats()]) }; }
@@ -259,7 +264,7 @@ export class Casino implements Bank {
           if (p.table || p.mode === 'float' || this.now() - p.lineAt < LINE_MS - 300) return; // the character stays where it is
           const x = Number(m.x), z = Number(m.z), ry = Number(m.ry);
           if (![x, z, ry].every(Number.isFinite)) return;
-          if (Math.hypot(x - p.x, z - p.z) > 6 || !walkable(x, z, this.places())) { this.send(p, { t: 'at', x: p.x, z: p.z }); return; }
+          if (Math.hypot(x - p.x, z - p.z) > 6 || !walkable(x, z, this.places())) { const q = nearWalk(p.x, p.z, this.places()); p.x = q.x; p.z = q.z; this.send(p, { t: 'at', x: p.x, z: p.z }); return; }
           p.x = x; p.z = z; p.ry = ry % (Math.PI * 2); p.moved = true;
           return;
         }

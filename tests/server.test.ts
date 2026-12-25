@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 import { createApp } from '../server/app.ts';
+import { WINGS, walkable } from '../shared/layout.ts';
 import { FileStore } from '../server/store.ts';
 import { Gate, logNames, Stats } from '../server/stats.ts';
 
@@ -106,6 +107,11 @@ describe('the casino', () => {
     const a = await new Bot().signup('again1'), p = app.casino.players.get(a.id)!; a.send({ t: 'resume', x: 900, z: 0, ry: 0 }); await a.until(() => a.msgs.some((m) => m.t === 'at')); expect(p.z).toBeGreaterThan(8);
     a.send({ t: 'resume', x: 2, z: 3, ry: 1 }); await a.until(() => p.x === 2 && p.z === 3); a.send({ t: 'resume', x: 0, z: 5, ry: 1 }); await new Promise((r) => setTimeout(r, 80)); expect(p.x).toBe(2); a.ws.close();
   });
+  it('never lets the wall close in on somebody when a private table goes', async () => {
+    const a = await new Bot().signup('wall1'), c = app.casino, p = c.players.get(a.id)!; a.send({ t: 'goto', game: 'wheel', solo: true }); await a.until(() => !!p.table); const T = p.table!.id; expect(p.table!.idx).toBe(WINGS.wheel.minTables);
+    a.send({ t: 'getup' }); await a.until(() => !p.table); await new Promise((r) => setTimeout(r, 5200)); expect(c.tables.has(T)).toBe(true); expect(walkable(p.x, p.z, c.places())).toBe(true);
+    a.send({ t: 'move', x: p.x + 5, z: 0, ry: 1 }); await a.until(() => p.z === 0); await a.until(() => !c.tables.has(T)); expect(walkable(p.x, p.z, c.places())).toBe(true); a.ws.close();
+  }, 20_000);
   it('moves an account to the newest device and keeps its chair through a short disconnect', async () => {
     const a = await new Bot().signup('dev'); a.send({ t: 'goto', game: 'crash' }); await a.until(() => !!a.me()?.table);
     const b = new Bot(); b.cookie = a.cookie; await b.open(); await a.until(() => a.closed === 4001); await b.until(() => !!b.me()?.table); expect(b.me().table).toBe(a.me().table);

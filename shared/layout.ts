@@ -136,10 +136,13 @@ export function ropePosts(game: Game): { x: number; z: number }[] {
   const R = { blackjack: 3.15, poker: 3.45, roulette: 3.45, wheel: 3.35, crash: 3.35, slots: 3.05 }[game], cz = game === 'blackjack' ? BJ.cz : -0.6;
   return Array.from({ length: 5 }, (_, k) => { const a = ((k / 4) * 2 - 1) * 1.05; return { x: Math.sin(a) * R * (game === 'roulette' ? 1.15 : 1), z: cz + Math.cos(a) * R }; });
 }
+/** The pillars of the hall, one in each quarter, and how thick they are at the foot. */
+export const PILLARS = [[3.5, PLAZA_Z - 0.62], [PLAZA_X - 0.75, PLAZA_Z - 0.62], [PLAZA_X - 0.55, WING_HALF + 0.42]] as const, PILLAR_R = 0.62;
+export const byPillar = (x: number, z: number, r: number) => PILLARS.some(([a, b]) => Math.hypot(Math.abs(x) - a, Math.abs(z) - b) < r);
 /** Can a character stand here? `places` is how many table places each wing has. */
 export function walkable(x: number, z: number, places: Record<Game, number>): boolean {
   if (Math.hypot(x, z) < CENTER_R || (Math.abs(x) < 2.9 && z < -PLAZA_Z + 1.3)) return false;
-  if (Math.abs(x) < PLAZA_X - 0.6 && Math.abs(z) < PLAZA_Z - 0.6) return true;
+  if (Math.abs(x) < PLAZA_X - 0.6 && Math.abs(z) < PLAZA_Z - 0.6) return !byPillar(x, z, PILLAR_R + 0.12);
   if (z > PLAZA_Z - 0.7 && z < LOBBY_Z - 0.6 && Math.abs(x) < LOBBY_X - 0.5) {
     if (z < PLAZA_Z + 0.45) return Math.abs(x) < DOOR_W - 0.35; const a = z - PLAZA_Z;
     if (GUARDS.some((g) => Math.hypot(x - g.x, z - g.z) < 0.5)) return false; if (a > 1.8 && a < 6.9 && Math.abs(Math.abs(x) - 1.5) < 0.2) return false; return !(a > 2.4 && a < 7.2 && Math.abs(x) > 2.05);
@@ -155,6 +158,12 @@ export function walkable(x: number, z: number, places: Record<Game, number>): bo
   return false;
 }
 
+/** The place nearest to this one where a character can stand. */
+export function nearWalk(x: number, z: number, places: Record<Game, number>): { x: number; z: number } {
+  if (walkable(x, z, places)) return { x, z };
+  for (let r = 0.1; r < 60; r += r < 3 ? 0.1 : 0.4) for (let i = 0; i < 32; i++) { const a = (i * Math.PI) / 16, X = x + Math.cos(a) * r, Z = z + Math.sin(a) * r; if (walkable(X, Z, places)) return { x: X, z: Z }; }
+  return { x: 0, z: 6 };
+}
 /** The place in the aisle in front of a chair of this table, looking at the table. */
 export function aisleOf(game: Game, idx: number, x: number, z: number): Pose {
   const tp = tablePose(game, idx), side = inWing(game, tp.x, tp.z).lat > 0 ? 1.7 : -1.7, q = fromWing(game, inWing(game, x, z).along, side); return { x: q.x, z: q.z, ry: tp.ry + Math.PI };

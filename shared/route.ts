@@ -1,11 +1,9 @@
 // The way to a chair: the shortest one from where a person stands, round tables, chairs, ropes and people.
-import { BJ, DEALER, GAMES, PK, PLAZA_X, PLAZA_Z, RL, SEATS, WINGS, WING_HALF, inWing, ropePosts, tablePose, toLocal, walkable, wingLength, type Game } from './layout.ts';
+import { BJ, DEALER, GAMES, PILLARS, PK, RL, SEATS, WINGS, WING_HALF, inWing, ropePosts, tablePose, toLocal, walkable, wingLength, type Game } from './layout.ts';
 
 export interface Spot { x: number; z: number }
 export interface Standing { game: Game; idx: number; solo: number }
 const CELL = 0.2, BODY = 0.25;
-/** The pillars of the hall, one in each quarter. */
-const PILLARS = [[3.5, PLAZA_Z - 0.62], [PLAZA_X - 0.75, PLAZA_Z - 0.62], [PLAZA_X - 0.55, WING_HALF + 0.42]] as const;
 const near = (x: number, z: number, a: Spot, b: Spot) => { const dx = b.x - a.x, dz = b.z - a.z, k = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz))); return Math.hypot(x - a.x - dx * k, z - a.z - dz * k); };
 /** Is this place, in the table's own space, taken by the table, its dealer, a chair or the rope? */
 export function taken(game: Game, solo: boolean, x: number, z: number, m = BODY): boolean {
