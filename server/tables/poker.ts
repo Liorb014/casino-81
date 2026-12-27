@@ -177,6 +177,7 @@ export class Poker extends Table {
     }
     while (this.step && now >= this.until) { const f = this.step; this.step = null; f(); this.dirty = true; }
   }
+  protected override chipsOut(pid: number) { return this.hand.some((p) => p.pid === pid); }
   view(pid: number, now: number) {
     const me = this.hand[this.turn], mine = me && me.pid === pid && this.busy() ? me : null, open = this.phase === 'show' && this.shown;
     const seats: unknown[] = Array.from({ length: 7 }, () => null);

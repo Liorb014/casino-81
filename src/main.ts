@@ -14,7 +14,7 @@ import { I, closeSheet, el, esc, say, sheet, toast, ui } from './ui.ts';
 import { blackjackHands, cameUp, pokerHands } from './hands.ts';
 import { SLICES } from '../shared/wheel.ts';
 import { colorOf } from '../shared/roulette.ts';
-import { whyLost } from './why.ts';
+import { whoWon, whyLost } from './why.ts';
 import { staked } from './stake.ts';
 import { HAND_NAMES, category, score } from '../shared/poker.ts';
 import { SLOT_MAX, SLOT_PAYS } from '../shared/slots.ts';
@@ -172,7 +172,7 @@ function after(m: any) {
   if ((s.phase === 'spin' || s.phase === 'deal' || s.phase === 'bet' || s.phase === 'wait' || s.phase === 'pre' || (s.phase === 'fly' && lastTurn[0] !== 'c')) && !lostBox.hidden) lostBox.hidden = true;
   if (s.phase === 'show' && lastTurn !== 'w' + k) {
     if (t.info.game === 'roulette') { const n = s.result as number, c = colorOf(n); setTimeout(() => callOut(n ? `${n}, ${c === 'red' ? 'אדום' : 'שחור'}` : 'אפס', n ? `${n}, ${c}` : 'zero'), 350); }
-    lastTurn = 'w' + k; let stake = 0, back = 0; if (t.info.game === 'crash') { const b = s.bets.find((x: any) => x[0] === W.me); if (b && !b[2]) { stake = b[1]; } else stake = back = 0; } else { const w = s.wins.find((x: any) => x[0] === W.me); if (w) { stake = w[1]; back = w[2]; } }
+    if (t.info.game === 'roulette') setTimeout(draw, 6060); lastTurn = 'w' + k; let stake = 0, back = 0; if (t.info.game === 'crash') { const b = s.bets.find((x: any) => x[0] === W.me); if (b && !b[2]) { stake = b[1]; } else stake = back = 0; } else { const w = s.wins.find((x: any) => x[0] === W.me); if (w) { stake = w[1]; back = w[2]; } }
     if (stake) { const g = t.info.game; setTimeout(() => { if (mine() === t) ended(t, m, stake, back); }, g === 'blackjack' ? 900 : g === 'poker' ? 1100 : g === 'crash' ? 500 : g === 'roulette' ? 6100 : 1000); }
   }
   if (t.info.game === 'crash') { const b = s.bets.find((x: any) => x[0] === W.me); if (b?.[2] && lastTurn !== 'c' + k) { lastTurn = 'c' + k; result('win', tr('יצאת ב-{0}, זכית ב-{1}', `<span dir="ltr">${b[2].toFixed(2)}x</span>`, money(b[3] - b[1])), 4500, true); } }
@@ -252,6 +252,9 @@ function paint() {
       if (can) { line = my ? (ready ? tr('ממתינים לשאר השחקנים') : tr('אפשר להוסיף עוד, או לסובב')) : tr(g === 'roulette' ? "בחרו צ'יפ ולחצו על המקום בשולחן" : "בחרו צ'יפ ולחצו על סמל בשולחן"); bar.push(chipRow(true)); row = again(!!my) + (S.undo ? `<button class="btn" data-a="undo">${I.undo}${tr('חזור')}</button>` : '') + (my ? `<button class="btn" data-a="clear">${tr('ניקוי')}</button><button class="btn go" data-a="ready" ${ready ? 'disabled' : ''}>${tr('לסובב')}</button>` : ''); }
       else line = S.phase === 'spin' ? tr('אין יותר הימורים') : g === 'roulette' ? `<span class="hand">${tr('יצא {0}', cameUp(g, res as number))}</span>` : `<span class="hand">${tr('יצא {0}', cameUp(g, SLICES[res as number]!))}</span>`;
     }
+    // Whose chips are whose: everybody at the table with the colour of their chips and what they have put down. After a spin of the roulette, who won and on what.
+    const told = g === 'roulette' && S?.phase === 'show' && (t.shown < 0 || t.shown > 6), crew = S && g !== 'poker' && g !== 'slots' ? (t.msg!.tints ?? []).filter(([p]) => [...t.msg!.seats, ...t.msg!.stands].includes(p) || staked(g, S, p, -1) > 0) : [];
+    if (told) bar.unshift(whoWon(t.msg!, W.me, names, (p) => t.color(p), money)); else if (crew.length > 1) bar.unshift(`<div class="row scroll crew">${crew.sort((a, b) => Number(b[0] === W.me) - Number(a[0] === W.me)).map(([p]) => { const n = staked(g, S, p, -1); return `<span style="--t:${t.color(p)}"><i></i><b>${p === W.me ? tr('אני') : names(p)}</b>${n ? `<small dir="ltr">${money(n)}</small>` : ''}</span>`; }).join('')}</div>`);
     if (S?.phase === 'show' && g !== 'slots' && (S.wins ?? S.bets).some((w: any) => w[0] === W.me)) if (ready) line = `<span>${line}</span><span>${tr('ממתינים לשאר השחקנים')}</span>`; else row += `<button class="btn go" data-a="next">${tr('לסיבוב הבא')}</button>`;
     h = `${big}<div class="line">${S && g !== 'slots' && S.phase !== 'deal' && S.phase !== 'fly' && S.phase !== 'spin' && !(g === 'poker' && ((S.phase === 'wait' && t.info.solo) || (S.phase !== 'wait' && S.turn < 0) || S.turn === 6)) ? time(t) : ''}${line}</div>${bar.join('')}${row || low ? `<div class="row fill">${can || g === 'slots' || (g === 'poker' && S?.phase === 'wait') ? low : ''}${row}</div>` : ''}`;
   }
@@ -263,7 +266,7 @@ function paint() {
   // While betting the picture must not move under the finger, so the room kept for the buttons only grows.
   const pk = t ? t.info.id + (t.msg?.s.phase === 'bet' ? 'b' : 'p') + W.view.mode + innerHeight : ''; let px = panel.offsetHeight + 16; if (t && (t.msg?.s.phase === 'bet' || t.info.game === 'poker')) { px = Math.max(px, innerHeight < 520 ? 130 : 188, pk === padKey ? padPx : 0); } padKey = pk; padPx = px;
   // Poker: who is playing, what they have left and what they did.
-  const ps = t?.info.game === 'poker' && t.msg ? (t.msg.s.seats as any[]).map((q, i) => (q && q.p !== W.me ? `<span class="${t.msg!.s.turn === i ? 'on' : q.fold ? 'off' : ''}"><b>${i === 6 ? tr('הדילר') : esc(W.crowd.all.get(q.p)?.pub.name ?? tr('שחקן'))}</b>${t.msg!.s.phase === 'show' && q.won ? `<em>+${money(q.won)}</em>` : `<small>${q.last && LAST[q.last] ? tr(LAST[q.last]!) + (q.bet ? ' ' + money(q.bet) : '') : money(q.stack)}</small>`}</span>` : '')).join('') : t?.info.game === 'roulette' && t.msg?.s.history.length ? pastRow(t.msg.s.history) : '', pk0 = t?.info.game === 'roulette' ? 'past' : ''; if (seats.className !== pk0) seats.className = pk0; if (seatsHtml !== ps) { seatsHtml = ps; seats.innerHTML = ps; if (pk0) seats.scrollLeft = 0; } seats.hidden = !ps; document.getElementById('where')!.style.visibility = ps && innerWidth > innerHeight ? 'hidden' : '';
+  const ps = t?.info.game === 'poker' && t.msg ? (t.msg.s.seats as any[]).map((q, i) => (q && q.p !== W.me ? `<span class="${t.msg!.s.turn === i ? 'on' : q.fold ? 'off' : ''}" style="--t:${t.color(q.p)}"><b>${i === 6 ? '' : '<i class="tint"></i>'}${i === 6 ? tr('הדילר') : esc(W.crowd.all.get(q.p)?.pub.name ?? tr('שחקן'))}</b>${t.msg!.s.phase === 'show' && q.won ? `<em>+${money(q.won)}</em>` : `<small>${q.last && LAST[q.last] ? tr(LAST[q.last]!) + (q.bet ? ' ' + money(q.bet) : '') : money(q.stack)}</small>`}</span>` : '')).join('') : t?.info.game === 'roulette' && t.msg?.s.history.length ? pastRow(t.msg.s.history) : '', pk0 = t?.info.game === 'roulette' ? 'past' : ''; if (seats.className !== pk0) seats.className = pk0; if (seatsHtml !== ps) { seatsHtml = ps; seats.innerHTML = ps; if (pk0) seats.scrollLeft = 0; } seats.hidden = !ps; document.getElementById('where')!.style.visibility = ps && innerWidth > innerHeight ? 'hidden' : '';
   if (!W.view.mirror) W.view.pad.bottom = Math.min(0.5, px / innerHeight); W.view.pad.top = Math.min(0.26, ((innerWidth < innerHeight ? 122 : 58) + (ps && innerWidth < innerHeight ? 50 : 0)) / innerHeight); W.view.pad.right = innerWidth > innerHeight ? 0 : 0;
 }
 /** The total to raise to for a bet of `f` times the pot, after calling. */

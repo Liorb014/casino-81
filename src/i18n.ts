@@ -2,6 +2,7 @@ import { settings } from './settings.ts';
 /** The Hebrew text is the key. {0}, {1} stand for what is put in. */
 const EN: Record<string, string> = {
   "בלאק ג'ק": 'Blackjack', 'פוקר': 'Poker', 'רולטה': 'Roulette', 'גלגל המזל': 'Wheel of Fortune', '81x on crash': '81x on crash', 'מכונת מזל': 'Slot Machine',
+  'אני': 'Me',
   // signs in the hall
   'זוגי': 'EVEN', 'אי זוגי': 'ODD', 'פי {0}': '{0} to 1', 'שולחן {0}': 'Table {0}', 'מכונות {0}': 'Machines {0}', 'פרטי': 'Private', '{0} שחקנים': '{0} players', '{0}/{1} שחקנים': '{0}/{1} players', 'שימו הימור כדי לשגר': 'Place a bet to launch', 'התרסק': 'Crashed', 'הגיע לפסגה!': 'Reached the top!', 'הגיע לפסגה': 'Reached the top',
   'ניצחון': 'Win', "בלאק ג'ק!": 'Blackjack!', 'תיקו': 'Push', 'הפסד': 'Lose', 'נשרף': 'Bust', 'קופה {0}': 'Pot {0}', 'הדילר': 'Dealer', ' · מתחבר מחדש': ' · reconnecting', ' · משוטט': ' · touring',

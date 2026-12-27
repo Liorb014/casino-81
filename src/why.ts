@@ -14,6 +14,19 @@ const OUT: Record<string, [string, string]> = { low: ['1 עד 18', '1 to 18'], h
 const L = (h: string, e: string) => (en ? e : h), pct = (x: number) => (x * 100 < 10 ? (x * 100).toFixed(1) : String(Math.round(x * 100))) + '%', ltr = (s: string | number) => `<span dir="ltr">${s}</span>`;
 const P = (h: string, e: string, cls = '') => `<p class="${cls}">${L(h, e)}</p>`;
 const spot = (s: string) => (OUT[s] ? L(...OUT[s]!) : s.startsWith('col') ? L('טור שלם', 'a whole column') : ltr(RBETS[s]!.nums.join('-')));
+/** A roulette bet in words, for whoever doesn't know what the places on the table are called. */
+const bet = (s: string) => { const n = RBETS[s]!.nums, l = ltr(n.join('-')); return OUT[s] ? L(...OUT[s]!) : s.startsWith('col') ? L(`הטור של ${ltr(n[0]!)}`, `the column of ${n[0]}`) : n.length === 1 ? L(`המספר ${l}`, `number ${l}`) : n.length === 2 ? L(`שני מספרים ${l}`, `two numbers ${l}`) : n.length === 3 ? L(`שלושה מספרים ${l}`, `three numbers ${l}`) : n.length === 4 ? L(`ארבעה מספרים ${l}`, `four numbers ${l}`) : L(`שישה מספרים ${ltr(n[0] + '-' + n.at(-1))}`, `six numbers ${ltr(n[0] + '-' + n.at(-1))}`); };
+/** Who won in this spin of the roulette, on which bets, and what each of them paid. HTML; '' when nobody had a bet. */
+export function whoWon(m: TableMsg, me: number, name: (p: number) => string, color: (p: number) => string, money: (n: number) => string): string {
+  const r = m.s.result as number, by = new Map<number, [string, number][]>(); for (const [p, s, a] of m.s.bets as [number, string, number][]) by.set(p, [...(by.get(p) ?? []), [s, a]]); if (!by.size) return '';
+  const o = [...by].map(([p, bets]): [number, string] => {
+    const hit = bets.filter(([s]) => RBETS[s]!.nums.includes(r)).sort((a, b) => b[1] * RBETS[b[0]]!.pay - a[1] * RBETS[a[0]]!.pay), miss = bets.filter(([s]) => !RBETS[s]!.nums.includes(r)).reduce((a, b) => a + b[1], 0); if (!hit.length) return [0, ''];
+    const net = hit.reduce((a, [s, v]) => a + v * RBETS[s]!.pay, 0) - miss;
+    const line = p === me ? [] : [...hit.map(([s, v]) => `<span>${bet(s)}: ${ltr(money(v) + ' × ' + RBETS[s]!.pay)} <em dir="ltr">+${money(v * RBETS[s]!.pay)}</em></span>`), ...(miss ? [`<span class="off">${L('לא זכו', 'did not win')}: <em dir="ltr">-${money(miss)}</em></span>`] : [])]; // the others in short, the player's own win in full
+    return [p === me ? 1e12 : net, `<div class="w1"><i style="--t:${color(p)}"></i><b>${p === me ? tr('אני') : name(p)}</b><em class="${net < 0 ? 'minus' : ''}" dir="ltr">${net < 0 ? '-' : '+'}${money(Math.abs(net))}</em></div>${line.length ? `<div class="w3">${line.join('')}</div>` : hit.map(([s, v]) => `<div class="w2"><span>${bet(s)}</span><span>${ltr(money(v) + ' × ' + RBETS[s]!.pay)}</span><em dir="ltr">+${money(v * RBETS[s]!.pay)}</em></div>`).join('') + (miss ? `<div class="w2 off"><span>${L('הימורים שלא זכו', 'bets that did not win')}</span><span></span><em dir="ltr">-${money(miss)}</em></div>` : '')}`];
+  }).filter((x) => x[1]).sort((a, b) => b[0] - a[0]).map((x) => x[1]).join('');
+  return `<div class="won">${o || `<p>${L(`אף הימור לא היה על ${ltr(r)} הפעם`, `Nobody had a bet on ${r} this time`)}</p>`}</div>`;
+}
 const row = (name: string, amt: string, odds: string, won: boolean, back: string) => `<div class="wr ${won ? 'win' : 'lose'}"><b>${name}</b><span>${L('הימור', 'bet')} ${amt}</span><span>${odds}</span><em>${won ? '+' + back : L('הפסיד', 'lost')}</em></div>`;
 /** "K 10 + 6 + 8 = 24" */
 const sum = (cards: number[]) => { const t = total(cards).total; let aces = cards.filter((c) => rankOf(c) === 0).length, over = cards.reduce((a, c) => a + pointsOf(c), 0); while (over > 21 && aces > 0 && over > t) { over -= 10; aces--; } let elevens = aces; return ltr(cards.map((c) => (rankOf(c) === 0 ? (elevens-- > 0 ? 11 : 1) : pointsOf(c))).join(' + ') + ' = ' + t); };

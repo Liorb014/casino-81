@@ -351,10 +351,10 @@ export class Casino implements Bank {
       keep.add(t.id);
       if (p.tables.has(t.id) && changed && !changed.has(t)) continue;
       const v = t.view(p.id, now);
-      const key = JSON.stringify({ ...v, left: 0, air: 0, m: 'm' in v ? (v['m'] as any[]).map((x) => x && { ...x, left: x.left > 0 }) : 0, s: t.seats, d: t.stands, u: t.until });
+      const key = JSON.stringify({ ...v, left: 0, air: 0, m: 'm' in v ? (v['m'] as any[]).map((x) => x && { ...x, left: x.left > 0 }) : 0, s: t.seats, d: t.stands, u: t.until, c: [...t.tints] });
       if (p.tables.get(t.id) === key) continue;
       p.tables.set(t.id, key);
-      this.send(p, { t: 'table', id: t.id, seats: t.seats, stands: t.stands, s: v });
+      this.send(p, { t: 'table', id: t.id, seats: t.seats, stands: t.stands, tints: [...t.tints], s: v });
     }
     for (const id of p.tables.keys()) if (!keep.has(id)) p.tables.delete(id);
   }

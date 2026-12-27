@@ -9,6 +9,7 @@ export class Crash extends Table {
   private start = 0;
   private point = 1;
 
+  protected override chipsOut(pid: number) { return this.bets.has(pid); }
   busy() { return this.bets.size > 0 && this.phase !== 'show'; }
   act(pid: number, a: any, now: number) {
     if (a.t === 'cash') {

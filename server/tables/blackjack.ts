@@ -220,6 +220,7 @@ export class Blackjack extends Table {
     while (this.step && this.until && now >= this.until) { const f = this.step; this.step = null; f(); this.dirty = true; }
   }
 
+  protected override chipsOut(pid: number) { return this.stakeOf(pid) > 0; }
   private stakeOf(pid: number) { let t = 0; for (const s of this.spots) for (const h of s?.hands ?? []) { if (s!.pid === pid) t += h.bet; for (const b of h.backs) if (b.pid === pid) t += b.amt; } return t; }
   view(pid: number, now: number) {
     const T = this.turn;

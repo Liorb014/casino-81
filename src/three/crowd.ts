@@ -38,8 +38,15 @@ export class Crowd {
     const T = m.table && m.seat >= 0 ? this.tableOf(m.table) : undefined; b.p.tray = T ? (T.game === 'slots' ? { x: 0.32, y: 0.93, z: 0.5 } : { x: sideRoom(T.game, m.seat, 0.52), y: 0.932, z: T.game === 'poker' ? 0.5 : 0.52 }) : null;
     if (m.smoke && settings.smoke) { const near = () => me || b!.p.root.position.distanceTo(this.ear) < 4; b.p.setSmoke(m.smoke[0], m.smoke[1] / 1000, m.smoke[2] / 1000, m.smoke[3] / 1000, (n) => { if (near()) sound[n](); }); } else b.p.endSmoke();
     if (m.drink && settings.drink) { const near = () => me || b!.p.root.position.distanceTo(this.ear) < 4; b.p.setDrink(m.drink[0], m.drink[1] / 1000, m.drink[2], m.drink[3] / 1000, (n) => { if (near()) sound[n](); }); } else b.p.endDrink();
-    const k = m.name + m.mode + m.away; if (k !== b.key) { b.key = k; dropLabel(b.tag); b.tag = label([{ s: m.name + (m.away ? t(' · מתחבר מחדש') : m.mode === 'float' ? t(' · משוטט') : ''), size: 40, color: m.away ? '#aaa' : '#fff' }], { h: 0.13 }); b.tag.visible = false; this.root.add(b.tag); }
+    this.name(b);
     return b;
+  }
+  /** The colour of somebody's chips at the table where they play: their name wears it too. */
+  tint: (b: Body) => string = () => '';
+  /** The name over the head. */
+  name(b: Body) {
+    const m = b.pub, c = this.tint(b), k = m.name + m.mode + m.away + c; if (k === b.key) return; b.key = k; dropLabel(b.tag);
+    b.tag = label([{ s: m.name + (m.away ? t(' · מתחבר מחדש') : m.mode === 'float' ? t(' · משוטט') : ''), size: 40, color: m.away ? '#aaa' : '#fff' }], { h: 0.13, border: c || undefined, thick: 7 }); b.tag.visible = false; this.root.add(b.tag);
   }
   /** The person took a chair, changed chairs or got up. */
   private settle(b: Body, now: boolean) {

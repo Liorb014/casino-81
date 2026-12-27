@@ -114,7 +114,7 @@ export class View {
         if (tall) { up = side.clone().negate(); dir = new THREE.Vector3(0, 1, 0).addScaledVector(side, 0.12); } else dir = new THREE.Vector3(0, 1.7, 0).add(out);
       }
     } else if (g === 'wheel') {
-      const spin = S && S.phase !== 'bet'; const low = !spin && !tall && this.pad.bottom > 0.3; // on its side, a phone shows the lower half of the wheel over the fields
+      const spin = S && (S.phase === 'spin' || (S.phase === 'show' && t.shown >= 0 && t.shown < 2.6)); /* then back to the counter, where the chips lie until the next round */ const low = !spin && !tall && this.pad.bottom > 0.3; // on its side, a phone shows the lower half of the wheel over the fields
       for (const a of low ? [1.6, 2, 3, 4, 4.4] : [0, 1, 2, 3, 4, 5]) P.push(W(Math.sin(a * 1.047) * 1.3, 1.92 + Math.cos(a * 1.047) * 1.4, -2.35)); if (!spin) for (const i of [0, 3, 6]) for (const r of [1.5, 2.05]) { const a = (i - 3) * ARC.step * 1.12; P.push(W(Math.sin(a) * r, TOP_Y, ARC.cz + Math.cos(a) * r)); }
       dir = new THREE.Vector3(0, spin ? 0.05 : 0.62, 0).add(out); min = 1.6;
     } else if (g === 'poker') {

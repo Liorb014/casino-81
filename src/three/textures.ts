@@ -13,18 +13,23 @@ export const GAME_NAME: Record<Game, string> = { blackjack: t("בלאק ג'ק"),
 
 let anis = 4, half = false;
 export function textureQuality(maxAniso: number, low: boolean) { anis = low ? Math.min(4, maxAniso) : Math.min(8, maxAniso); half = low; }
+/** Every picture that is drawn here is kept in the phone's own memory. Left to the graphics chip, it is wiped when the phone takes that memory back (another app, a call, low memory), and every board in the casino would come back black. */
+export const pen = (c: HTMLCanvasElement) => c.getContext('2d', { willReadFrequently: true })!;
+let first: HTMLCanvasElement | null = null;
+/** False when the drawn pictures were wiped after all. */
+export const kept = () => !first || pen(first).getImageData(first.width >> 1, first.height >> 1, 1, 1).data[3]! > 0;
 type Draw = (c: CanvasRenderingContext2D, w: number, h: number) => void;
 export function canvas(w: number, h: number, draw: Draw, scale = 1) {
   const k = (half && w >= 1024 ? 0.5 : 1) * scale;
   const c = document.createElement('canvas');
   c.width = Math.round(w * k); c.height = Math.round(h * k);
-  const x = c.getContext('2d')!;
+  const x = pen(c);
   x.scale(k, k);
   draw(x, w, h);
   return c;
 }
 export function tex(w: number, h: number, draw: Draw, o: { repeat?: boolean; srgb?: boolean } = {}) {
-  const t = new THREE.CanvasTexture(canvas(w, h, draw));
+  const c = canvas(w, h, draw), t = new THREE.CanvasTexture(c); if (o.repeat) first ??= c; /* a carpet: painted all over */
   if (o.srgb !== false) t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = anis;
   if (o.repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -88,6 +93,8 @@ export const ceiling = () => tex(512, 512, (c, w, h) => {
   c.fillStyle = '#1d1213'; c.fillRect(74, 74, w - 148, h - 148); text(c, '❋', w / 2, h / 2 + 10, 230, '#6e5529', 400);
 }, { repeat: true });
 export const glow = () => tex(256, 256, (c, w) => { const g = c.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.3, 'rgba(255,255,255,.42)'); g.addColorStop(0.65, 'rgba(255,255,255,.1)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, w, w); });
+/** Light on the felt around a stack of chips: strongest right beside it, with a hole for the chips themselves. The picture is 4.6 radii of a chip wide. */
+export const halo = () => tex(256, 256, (c, w) => { const m = w / 2, g = c.createRadialGradient(m, m, 0, m, m, m), e = 1 / 2.3; g.addColorStop(0, 'rgba(255,255,255,.9)'); g.addColorStop(e * 1.02, 'rgba(255,255,255,.95)'); g.addColorStop(e * 1.32, 'rgba(255,255,255,.85)'); g.addColorStop(e * 1.4, 'rgba(255,255,255,.42)'); g.addColorStop(e * 1.8, 'rgba(255,255,255,.14)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, w, w); });
 export function neon(s: string, color: string, w = 1024, h = 256, size = 150) {
   return tex(w, h, (c) => {
     c.font = `700 ${size}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round';
@@ -245,12 +252,12 @@ export const chipFace = (color: string, value: string) => tex(256, 256, (c, w) =
 export const chipEdge = (color: string) => tex(256, 16, (c, w, h) => { c.fillStyle = color; c.fillRect(0, 0, w, h); c.fillStyle = '#f6f1e6'; for (let i = 0; i < 8; i++) c.fillRect(i * 32 + 10, 0, 12, h); c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(0, 0, w, 2); });
 
 /** A small sign that always faces the camera. */
-export function label(lines: { s: string; size?: number; color?: string }[], o: { bg?: string; border?: string; h?: number } = {}): THREE.Sprite {
+export function label(lines: { s: string; size?: number; color?: string }[], o: { bg?: string; border?: string; thick?: number; h?: number } = {}): THREE.Sprite {
   const pad = 22, c0 = document.createElement('canvas').getContext('2d')!; let w = 0, h = pad;
   const L = lines.map((l) => { const size = l.size ?? 44; c0.font = `700 ${size}px ${FONT}`; w = Math.max(w, c0.measureText(l.s).width); const y = h + size * 0.55; h += size * 1.16; return { ...l, size, y }; });
   w = Math.ceil(w + pad * 2); h = Math.ceil(h + pad * 0.8);
   const t = new THREE.CanvasTexture(canvas(w, h, (c) => {
-    c.beginPath(); c.roundRect(2, 2, w - 4, h - 4, 20); c.fillStyle = o.bg ?? 'rgba(12,8,12,.72)'; c.fill(); if (o.border) { c.lineWidth = 3; c.strokeStyle = o.border; c.stroke(); }
+    c.beginPath(); c.roundRect(2, 2, w - 4, h - 4, 20); c.fillStyle = o.bg ?? 'rgba(12,8,12,.72)'; c.fill(); if (o.border) { c.lineWidth = o.thick ?? 5; c.strokeStyle = o.border; c.stroke(); }
     for (const l of L) text(c, l.s, w / 2, l.y, l.size, l.color ?? '#fff');
   }));
   t.colorSpace = THREE.SRGBColorSpace;

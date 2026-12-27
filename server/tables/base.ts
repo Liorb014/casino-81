@@ -1,3 +1,4 @@
+import { TINTS } from '../../shared/tint.ts';
 import { SEATS, STANDS, type Game } from '../../shared/layout.ts';
 
 /** Chips move only through this, so a table can never pay from nowhere or take what isn't there. */
@@ -22,6 +23,9 @@ export function amount(v: unknown, max = MAX_BET): number {
   return v as number;
 }
 
+/** The colour that each player had last, so that it goes with them from table to table when nobody there has it. */
+const lastTint = new Map<number, number>();
+
 export abstract class Table {
   seats: (number | null)[];
   stands: (number | null)[] = [];
@@ -37,6 +41,16 @@ export abstract class Table {
     if (game === 'blackjack' && solo === null) this.stands = STANDS.map(() => null);
   }
   /** What each player has won here since sitting down: the chips that stand beside them on the table. A loss comes out of it. */
+  /** The colour that each player's chips glow in at this table: the same for everybody who looks. */
+  tints = new Map<number, number>();
+  /** Whether this player still has chips on the table, also after getting up. */
+  protected chipsOut(_pid: number): boolean { return false; }
+  private tint(pid: number) {
+    for (const p of [...this.tints.keys()]) if (p !== pid && !this.has(p) && !this.chipsOut(p)) this.tints.delete(p);
+    if (this.tints.has(pid)) return; const used = new Set(this.tints.values()), last = lastTint.get(pid);
+    let i = last !== undefined && !used.has(last) ? last : 0; while (used.has(i) && i < TINTS.length - 1) i++;
+    this.tints.set(pid, i); lastTint.set(pid, i);
+  }
   protected gains = new Map<number, number>();
   protected gain(wins: Iterable<[number, { stake: number; back: number }]>) { for (const [p, w] of wins) if (this.seats.includes(p)) this.gains.set(p, Math.max(0, (this.gains.get(p) ?? 0) + w.back - w.stake)); }
   /** The same, without the chips that are out on the table right now. */
@@ -53,14 +67,14 @@ export abstract class Table {
       s = this.seats.map((_, i) => i).filter((i) => this.seats[i] === null).sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0] ?? -1;
     }
     if (s < 0 || s >= this.seats.length || this.seats[s] !== null) throw new Refuse('seat_taken');
-    this.seats[s] = pid; this.gains.delete(pid);
+    this.seats[s] = pid; this.gains.delete(pid); this.tint(pid);
     this.dirty = true;
     return s;
   }
   stand(pid: number): number {
     const s = this.stands.indexOf(null);
     if (s < 0) throw new Refuse('full');
-    this.stands[s] = pid;
+    this.stands[s] = pid; this.tint(pid);
     this.dirty = true;
     return s;
   }
@@ -122,6 +136,7 @@ export abstract class SpotTable extends Table {
   protected abstract returns(spot: string, result: number): number;
 
   busy() { return this.bets.size > 0 && this.phase !== 'show'; }
+  protected override chipsOut(pid: number) { return this.bets.has(pid); }
   stakeOf(pid: number) { let t = 0; for (const v of this.bets.get(pid)?.values() ?? []) t += v; return t; }
   act(pid: number, a: any, now: number) {
     if (this.phase !== 'bet') throw new Refuse('closed');
