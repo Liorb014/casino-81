@@ -9,8 +9,8 @@ export class Fitting {
   static readonly AT = new THREE.Vector3(200, 0, 0);
   root = new THREE.Group(); private junk: { dispose(): void }[] = [];
   p: Person;
-  constructor(look: Look) {
-    this.root.position.copy(Fitting.AT); this.p = new Person({ ...look }, 'player', true); this.p.near = true; this.p.setLod(false); this.root.add(this.p.root);
+  constructor(look: Look, name = '') {
+    this.root.position.copy(Fitting.AT); this.p = new Person({ ...look }, 'player', true); this.p.near = true; this.p.setLod(false); this.p.setName(name); this.root.add(this.p.root);
     const W = 7, H = 4.2, B = -2.4, F = 6, glowT = this.keep(glow()), gold = this.keep(new THREE.MeshStandardMaterial({ color: '#d9b25f', metalness: 1, roughness: 0.3 })), pool = (c: string, o: number) => this.keep(new THREE.MeshBasicMaterial({ map: glowT, color: c, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false }));
     const plane = (w: number, h: number, m: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0) => { const q = new THREE.Mesh(this.keep(new THREE.PlaneGeometry(w, h)), m); q.rotation.set(rx, ry, 0, 'YXZ'); q.position.set(x, y, z); this.root.add(q); return q; };
     const tile = (t: THREE.Texture, a: number, b: number) => { const q = this.keep(t.clone()); q.repeat.set(a, b); q.needsUpdate = true; return q; }, wt = this.keep(wall('#5c1322')), ck = this.keep(checker()), D = F - B, mid = (F + B) / 2;

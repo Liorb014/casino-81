@@ -10,6 +10,7 @@ import { callOut, sound, volumes, wake, muffle } from './sound.ts';
 import { en, t as tr } from './i18n.ts';
 import { save, settings, type Settings } from './settings.ts';
 import { SocialUi } from './social.ts';
+import { PersonCard } from './person.ts';
 import { I, closeSheet, el, esc, say, sheet, toast, ui } from './ui.ts';
 import { blackjackHands, cameUp, pokerHands } from './hands.ts';
 import { SLICES } from '../shared/wheel.ts';
@@ -56,7 +57,8 @@ function resume() {
 const me = () => W.crowd.all.get(W.me);
 const mine = () => W.myTable();
 const act = (a: any) => net.send({ t: 'act', a });
-const social = new SocialUi(net, () => W.me, (id) => go({ table: id }), () => draw());
+const social = new SocialUi(net, () => W.me, (id) => go({ table: id }), () => { who.draw(); draw(); });
+const who = new PersonCard(social, (m) => net.send(m)), whoAt = new THREE.Vector3();
 let raiseTo = 0, raiseKey = '';
 
 // ---- the parts of the screen
@@ -71,7 +73,7 @@ const updown = el(`<div id="updown"><button class="icon glass" data-u="1" aria-l
 let login: HTMLElement | null = null;
 const standalone = matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone || /Casino81App/.test(navigator.userAgent), ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
 function showLogin(note = '') {
-  signedIn = false; ui.replaceChildren(toast); let up = !localStorage.getItem('name');
+  signedIn = false; who.close(); ui.replaceChildren(toast); let up = !localStorage.getItem('name');
   const name = localStorage.getItem('name') ?? '';
   login = el(`<div id="login"><form class="glass" autocomplete="on"><h1 dir="ltr">CASINO 81</h1><p class="sub">${tr('קזינו תלת ממדי עם חברים')}</p>
     <label class="f">${tr('שם משתמש')}<input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="16" required value="${esc(name)}"></label>
@@ -410,7 +412,7 @@ function lookSheet(first: boolean) {
     if ('ok' in d) { unsaved = { ...L }; net.send({ t: 'look_as', look: L }); closeSheet(); return; } if ('rnd' in d) { Object.assign(L, randomLook()); W.view.faceUp = false; } else { const k = d['k'] as keyof Look, n = rows.find((r) => r[0] === k)![2]; (L as any)[k] = (L[k] + Number(d['d']) + n) % n; W.view.faceUp = ['face', 'chin', 'beard', 'stache', 'hair', 'hairColor', 'skin', 'extra', 'eyes', 'shape', 'age'].includes(k); if (k === 'eyes' || k === 'shape' || k === 'age' || k === 'face' || k === 'chin' || k === 'beard' || k === 'stache') W.view.front(); } manly(); dress(); s.querySelectorAll<HTMLElement>('[data-v]').forEach((x) => (x.innerHTML = val(x.dataset['v'] as keyof Look)));
   }, () => { editing = null; clearInterval(turning); turner.remove(); dark(); W.dressing(null); W.view.pad.side = 0; for (const x of hide) x.style.visibility = ''; const now = me(); if (now && !same(now.p.look, unsaved ?? now.pub.look)) now.p.setLook({ ...(unsaved ?? now.pub.look) }); if (first) walkIn(); draw(); }, { dim: false, cls: 'look', keep: true });
   function manly() { for (const k of ['beard', 'stache']) s.querySelector<HTMLElement>(`[data-p=${k}]`)!.hidden = L.body === 1; } manly();
-  for (const x of hide) x.style.visibility = 'hidden'; editing = L; dark(); W.dressing(L); const shade = s.previousElementSibling as HTMLElement, F = new Map<number, [number, number]>(); let gap = 0; shade.style.touchAction = 'none';
+  for (const x of hide) x.style.visibility = 'hidden'; editing = L; dark(); W.dressing(L, me()?.pub.name); const shade = s.previousElementSibling as HTMLElement, F = new Map<number, [number, number]>(); let gap = 0; shade.style.touchAction = 'none';
   shade.addEventListener('pointerdown', (e) => { shade.setPointerCapture(e.pointerId); F.set(e.pointerId, [e.clientX, e.clientY]); gap = 0; }); for (const e of ['pointerup', 'pointercancel'] as const) shade.addEventListener(e, (x) => { F.delete(x.pointerId); gap = 0; });
   shade.addEventListener('pointermove', (e) => { const p = F.get(e.pointerId); if (!p) return; const dx = e.clientX - p[0]; p[0] = e.clientX; p[1] = e.clientY; if (F.size === 1) W.view.drag(dx, 0, innerHeight); else { const [a, b] = [...F.values()], d = Math.hypot(a![0] - b![0], a![1] - b![1]); if (gap && Math.abs(gap / d - 1) > 0.06) { W.view.zoom(gap / d); gap = d; } gap ||= d; } });
   shade.addEventListener('wheel', (e) => W.view.zoom(e.deltaY > 0 ? 1.08 : 0.925), { passive: true });
@@ -445,15 +447,17 @@ function hold(id: number) {
   const p = P.get(id), b = me(); if (!p || !p.t || P.size !== 1 || !b) return; const other = personAt(p.x, p.y, 99, false); if (W.view.mode === 'float' || W.view.third ? personAt(p.x, p.y, 99, true) !== W.me : other && W.view.mode === 'eyes') return;
   p.t = 0; if (settings.vibrate) navigator.vibrate?.(25); actSheet();
 }
-function personAt(x: number, y: number, far: number, own: boolean) {
+/** Who is under the finger: anywhere from the knees to the top of the head, and `wide` metres to each side. */
+function personAt(x: number, y: number, far: number, own: boolean, wide = 0.235) {
   ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), W.view.cam); let best = 0, bd = far;
-  for (const b of W.crowd.all.values()) { if ((b.pub.id === W.me && !own) || !b.p.root.visible) continue; const p = b.p.root.position, a = new THREE.Vector3(p.x, 0.35, p.z), z = new THREE.Vector3(p.x, 1.72, p.z), on = new THREE.Vector3(); if (ray.ray.distanceSqToSegment(a, z, on) < 0.055) { const d = on.distanceTo(ray.ray.origin); if (d < bd && d < 16) { bd = d; best = b.pub.id; } } }
+  for (const b of W.crowd.all.values()) { if ((b.pub.id === W.me && !own) || !b.p.root.visible) continue; b.p.root.updateWorldMatrix(true, true); const z = b.p.headTop(new THREE.Vector3()), a = new THREE.Vector3(z.x, 0.35, z.z), on = new THREE.Vector3(); if (ray.ray.distanceSqToSegment(a, z, on) < wide * wide) { const d = on.distanceTo(ray.ray.origin); if (d < bd && d < 16) { bd = d; best = b.pub.id; } } }
   return best;
 }
 function tap(x: number, y: number) {
   ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), W.view.cam); const hits = ray.intersectObjects([...W.tables.values()].map((t) => t.hit), false), h = hits[0];
-  // A tap on somebody else opens their page.
-  if (W.view.mode !== 'close') { const best = personAt(x, y, h ? h.distance + 0.6 : 16, false); if (best) return social.person(best, W.crowd.all.get(best)!.pub.name); }
+  // A tap on somebody else shows their name over them. A place to bet on comes first: there only somebody who really stands in front of it counts, and close to the table nobody does.
+  const T = h?.object.userData['table'] as TableView | undefined, bet = !!T && T === mine() && !!T.spotAt(h!.point) && (T.info.game === 'slots' || T.msg?.s.phase === 'bet'), was = who.id;
+  const best = !bet ? personAt(x, y, h ? h.distance + 0.6 : 16, false) : W.view.mode === 'close' ? 0 : personAt(x, y, h!.distance, false, 0.14); who.close(); if (best) { if (best !== was) who.open(best, W.crowd.all.get(best)!.pub.name); return; } if (was && !bet) return;
   if (!h || h.distance > 24) return;
   const t = h.object.userData['table'] as TableView; if (t !== mine()) return tableSheet(t); const s = t.spotAt(h.point), S = t.msg?.s; if (!s || !S) return; if (t.info.game === 'slots') { if (s.seat === me()!.pub.seat && S.m[s.seat!]?.back !== null) spin(); return; } if (S.phase !== 'bet') return;
   if (s.seat !== undefined) { const m = me()!; if (!canLay(t, s.seat)) return m.pub.seat < 0 && t.msg!.seats[s.seat] === null ? undefined : say(why('no_bet_there')); act({ t: 'bet', seat: s.seat, amt: chip }); } else act(t.info.game === 'crash' ? { t: 'bet', amt: chip, auto: Number(autoX) || 0 } : { t: 'bet', spot: s.spot, amt: chip });
@@ -476,7 +480,7 @@ function loop(now: number) {
     const e = panel.querySelector<HTMLElement>('[data-time]'); if (e) { const s = Math.ceil(t.left(now) / 1000), S = t.msg?.s; e.textContent = String(s); e.classList.toggle('hot', s <= 5 && (S?.phase === 'bet' || S?.phase === 'play' || !!S?.can)); }
     const m = t.info.game === 'crash' ? panel.querySelector<HTMLElement>('[data-mult]') : null; if (m) { const x = multiplier(t, now); m.textContent = x.toFixed(2) + 'x'; const k = panel.querySelector<HTMLElement>('[data-cash]'), bet = t.msg?.s.bets.find((q: any) => q[0] === W.me); if (k && bet) k.textContent = tr('לצאת עם {0}', money(Math.floor(bet[1] * Math.min(x, capOf(bet[1]))))); }
   }
-  social.tick(); void b;
+  if (who.id) { if (editing) who.close(); else { const q = W.crowd.all.get(who.id); who.follow(q, W.view.cam, now, whoAt, q ? W.crowd.tint(q) : ''); } } W.crowd.picked = who.id; social.tick(); void b;
 }
 addEventListener('resize', () => { if (!W) return; W.resize(); W.update(0.001, performance.now()); html = ''; draw(); }); document.addEventListener('visibilitychange', () => { if (!signedIn) return; if (document.hidden) { hiddenAt = Date.now(); keepPlace(); net.send({ t: 'away' }); } else { net.send({ t: 'back' }); net.nudge(); } }); addEventListener('pageshow', (e) => { if (e.persisted) net.nudge(); }); gl.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lostGl = window.setTimeout(() => location.reload(), 4000); }); gl.addEventListener('webglcontextrestored', () => clearTimeout(lostGl)); addEventListener('online', () => net.nudge()); document.addEventListener('gesturestart', (e) => e.preventDefault());
 

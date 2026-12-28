@@ -251,6 +251,21 @@ export const chipFace = (color: string, value: string) => tex(256, 256, (c, w) =
 });
 export const chipEdge = (color: string) => tex(256, 16, (c, w, h) => { c.fillStyle = color; c.fillRect(0, 0, w, h); c.fillStyle = '#f6f1e6'; for (let i = 0; i < 8; i++) c.fillRect(i * 32 + 10, 0, 12, h); c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(0, 0, w, 2); });
 
+/** A name on its tag: one line, or two when it is long, broken where it reads best. */
+export function nameLines(name: string): string[] {
+  const s = name.trim(); if (s.length < 10) return [s]; const mid = s.length / 2, near = (r: RegExp) => [...s.matchAll(r)].map((m) => m.index + m[0].length).filter((i) => i > 2 && i < s.length - 2).sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0];
+  const cut = near(/ +/g) ?? near(/[_.-]+/g) ?? near(/\p{Ll}(?=\p{Lu})|\p{L}(?=\d)/gu) ?? 0; return cut ? [s.slice(0, cut).trim(), s.slice(cut).trim()] : [s];
+}
+/** The name tag that players wear: dark letters on ivory with a gold edge, as large as the name lets them be. */
+export function nameTag(name: string) {
+  const c = canvas(512, 200, (c, w, h) => {
+    c.fillStyle = '#c89a3c'; c.beginPath(); c.roundRect(2, 2, w - 4, h - 4, 30); c.fill(); c.fillStyle = '#fffaf0'; c.beginPath(); c.roundRect(13, 13, w - 26, h - 26, 21); c.fill();
+    const L = nameLines(name), s = L.join('');
+    c.font = `800 100px ${FONT}`; const wide = Math.max(...L.map((x) => c.measureText(x).width)), size = Math.min((100 * (w - 56)) / wide, L.length > 1 ? 88 : 150); c.direction = /[\u0590-\u05ff\u0600-\u06ff]/.test(s) ? 'rtl' : 'ltr';
+    L.forEach((x, i) => text(c, x, w / 2, h / 2 + size * 0.05 + (i - (L.length - 1) / 2) * size * 0.93, size, '#1a0f12', 800));
+  }), t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+
 /** A small sign that always faces the camera. */
 export function label(lines: { s: string; size?: number; color?: string }[], o: { bg?: string; border?: string; thick?: number; h?: number } = {}): THREE.Sprite {
   const pad = 22, c0 = document.createElement('canvas').getContext('2d')!; let w = 0, h = pad;

@@ -5,6 +5,7 @@ import { FACE_FROM, LINE_END, LINE_S, LineShow, RED_FROM, grains, powderMat, typ
 import { BEHIND } from '../../shared/layout.ts';
 import { hips } from './hips.ts';
 import type { Wall } from './space.ts';
+import { Badge, plates } from './badge.ts';
 import { GRIP, HOLD, INSET, SmokeShow, ss, type Tray } from './smoke.ts';
 import { DrinkShow } from './drink.ts';
 import { grow, shade, type Grown } from './beard.ts';
@@ -317,11 +318,12 @@ if (skW > .5) { vec3 li = reflectedLight.directDiffuse / max(diffuseColor.rgb, v
     const make = (l: 0 | 1) => { const m = new THREE.SkinnedMesh(geometry(this.look, l, !l && !this.fine), this.mat); m.bind(sk, new THREE.Matrix4()); m.frustumCulled = false; m.castShadow = true; m.onBeforeShadow = () => m.geometry.setDrawRange(0, m.geometry.userData['solid']); m.onAfterShadow = () => m.geometry.setDrawRange(0, Infinity); /* the shadow needs no single hairs */ this.root.add(m); return m; };
     this.lo = make(1); this.full = () => { this.hi = make(0); this.hi.receiveShadow = true; this.full = null; }; if (this.far) this.hi = this.lo; else { this.full(); this.lo.visible = false; } // the detailed one is made when somebody comes close
     if (this.line) this.root.add(this.line.root); if (this.smoke) this.holdSmoke(); if (this.drink) this.root.add(this.drink.root); if (this.dust) { this.dust = null; this.powder(true); }
+    this.wear();
   }
   /** How tall, beside the regular height. */
   get tall() { return HEIGHTS[this.look.height]!; }
   setLook(l: Look) { this.look = l; const no = this.u.noHead.value; this.build(); this.u.noHead.value = no; }
-  setLod(far: boolean) { this.far = far; this.u.near.value = !far; if (!far && this.full) this.full(); if (this.hi !== this.lo) this.hi.visible = !far; this.lo.visible = far || this.hi === this.lo; }
+  setLod(far: boolean) { this.far = far; this.u.near.value = !far; if (!far && this.full) this.full(); if (this.hi !== this.lo) this.hi.visible = !far; this.lo.visible = far || this.hi === this.lo; if (!far) this.wear(); }
   private far = false; private full: (() => void) | null = null;
   /** In first person the camera is inside the head, so the head isn't drawn. */
   hideHead(on: boolean) { this.u.noHead.value = on ? 1 : 0; if (this.dust) this.dust.visible = !on; }
@@ -329,6 +331,10 @@ if (skW > .5) { vec3 li = reflectedLight.directDiffuse / max(diffuseColor.rgb, v
   reach(p: THREE.Vector3, seconds = 0.9) { this.reachP.copy(p); this.reachD = this.reachT = seconds; }
   cheer() { this.cheerT = 1.8; }
   eyePoint(out: THREE.Vector3) { return out.set(0, 0.108, 0.10).applyMatrix4(this.bones[B_HEAD]!.matrixWorld); }
+  /** The name on the clothes. The tag is made when somebody first comes near enough to read it. */
+  private label = ''; private badge: Badge | null = null;
+  setName(name: string) { if (name === this.label) return; this.label = name; this.badge?.dispose(); this.badge = null; this.wear(); }
+  private wear() { if (!this.label || this.far || !this.hi) return; this.badge ??= new Badge(this.label); if (this.badge.mesh?.parent) return; const l = this.look; this.root.add(this.badge.put(plates(this.hi.geometry, [l.body, l.outfit, l.build].join(), !!l.body, l.outfit === 3), this.hi.skeleton)); }
   headTop(out: THREE.Vector3) { return out.set(0, 0.34, 0).applyMatrix4(this.bones[B_HEAD]!.matrixWorld); }
   /** Starts the scene of a line, `start` seconds into it. */
   startLine(start: number, spot: Spot, bare: boolean, beat: (n: 'chop' | 'sniff') => void) {
@@ -413,7 +419,7 @@ if (skW > .5) { vec3 li = reflectedLight.directDiffuse / max(diffuseColor.rgb, v
     const at = dustOn(this.look), d = (this.dust = new THREE.InstancedMesh(grains(), powderMat(), at.length)), m = new THREE.Matrix4(), q = new THREE.Quaternion(); at.forEach((p, i) => d.setMatrixAt(i, m.compose(p, q, new THREE.Vector3().setScalar(0.0008 + ((i * 37) % 11) * 0.00011)))); d.frustumCulled = false; d.visible = !this.u.noHead.value; this.bones[B_HEAD]!.add(d);
   }
   private paint() { const p = palette(this.look, this.kind); this.u.red.value = this.red ? 1 : 0; this.u.pal.value = p; }
-  dispose() { this.stopLine(); this.smoke?.dispose(); this.smoke = null; this.drink?.dispose(); this.drink = null; this.mat.dispose(); this.hi.skeleton.dispose(); }
+  dispose() { this.badge?.dispose(); this.stopLine(); this.smoke?.dispose(); this.smoke = null; this.drink?.dispose(); this.drink = null; this.mat.dispose(); this.hi.skeleton.dispose(); }
 
   /** The walls of this person's own space, by whom they are between, and the same walls in the chest's space for this moment. */
   walls = new Map<number, Wall>(); /** Has only just come into sight. */ get fresh() { return this.age < 0.6; } private age = 0; private inner: { n: THREE.Vector3; d: number }[] = [];

@@ -38,11 +38,13 @@ export class Crowd {
     const T = m.table && m.seat >= 0 ? this.tableOf(m.table) : undefined; b.p.tray = T ? (T.game === 'slots' ? { x: 0.32, y: 0.93, z: 0.5 } : { x: sideRoom(T.game, m.seat, 0.52), y: 0.932, z: T.game === 'poker' ? 0.5 : 0.52 }) : null;
     if (m.smoke && settings.smoke) { const near = () => me || b!.p.root.position.distanceTo(this.ear) < 4; b.p.setSmoke(m.smoke[0], m.smoke[1] / 1000, m.smoke[2] / 1000, m.smoke[3] / 1000, (n) => { if (near()) sound[n](); }); } else b.p.endSmoke();
     if (m.drink && settings.drink) { const near = () => me || b!.p.root.position.distanceTo(this.ear) < 4; b.p.setDrink(m.drink[0], m.drink[1] / 1000, m.drink[2], m.drink[3] / 1000, (n) => { if (near()) sound[n](); }); } else b.p.endDrink();
-    this.name(b);
+    b.p.setName(m.name); this.name(b);
     return b;
   }
   /** The colour of somebody's chips at the table where they play: their name wears it too. */
   tint: (b: Body) => string = () => '';
+  /** Whose name is shown large already. */
+  picked = 0;
   /** The name over the head. */
   name(b: Body) {
     const m = b.pub, c = this.tint(b), k = m.name + m.mode + m.away + c; if (k === b.key) return; b.key = k; dropLabel(b.tag);
@@ -130,7 +132,7 @@ export class Crowd {
       const seen = (isMe || frustum.intersectsSphere(sp)) && (!((clear || (isMe && this.alone)) && b.pub.table === close) || (isMe && this.cine));
       r.visible = seen && !(isMe && this.handing); b.p.near = d < 16; b.p.setLod(d > 7 || i > 14);
       if ((seen || b.p.up || b.off) && (d < 22 || (i + this.frame) % 3 === 0)) { b.p.update(dt * (d < 22 ? 1 : 3)); const c = b.off ?? b.on; if (sits && c && b.p.away) this.onChair(c.table, c.seat, b.p.chair.back, b.p.chair.ry); }
-      if (b.tag) { b.tag.visible = settings.names && seen && !isMe && d < 13 && d > 0.6 && b.pub.table !== close; if (b.tag.visible) { r.updateWorldMatrix(true, true); b.p.headTop(b.tag.position); const k = Math.max(0.75, Math.min(1.7, d / 4)) * 0.13, a = b.tag.scale.x / b.tag.scale.y; b.tag.scale.set(k * a, k, 1); } }
+      if (b.tag) { b.tag.visible = settings.names && seen && !isMe && b.pub.id !== this.picked && d < 13 && d > 0.6 && b.pub.table !== close; if (b.tag.visible) { r.updateWorldMatrix(true, true); b.p.headTop(b.tag.position); const k = Math.max(0.75, Math.min(1.7, d / 4)) * 0.13, a = b.tag.scale.x / b.tag.scale.y; b.tag.scale.set(k * a, k, 1); } }
     });
     if (this.balls.length) this.balls = this.balls.filter((q) => { const b = this.all.get(q.id); if (b && !b.p.dancing) q.t = Math.max(q.t, EMOTES.disco - 0.5); if (b && q.update(dt, b.p.floor(this.spot))) return true; q.dispose(); return false; });
     for (const q of this.emojis) { const b = this.all.get(q.id); if (b) { b.p.root.updateWorldMatrix(true, true); b.p.headTop(q.at); } q.update(dt, cam); } if (this.emojis.some((q) => q.t >= 3.6)) this.emojis = this.emojis.filter((q) => (q.t >= 3.6 ? (q.dispose(), false) : true));

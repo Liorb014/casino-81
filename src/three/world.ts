@@ -17,8 +17,8 @@ import { GAMES, WINGS, type Game } from '../../shared/layout.ts';
 export class World {
   r: THREE.WebGLRenderer; scene = new THREE.Scene(); view = new View(); hall: Hall; lobby = new Lobby(); hand: HandChip | null = null;
   /** The dressing room, while the player chooses how the character looks. */ fit: Fitting | null = null;
-  dressing(look: Look | null) {
-    this.fit?.dispose(); this.fit = null; if (look) { this.fit = new Fitting(look); this.scene.add(this.fit.root); } this.view.look(this.fit?.p ?? null);
+  dressing(look: Look | null, name = '') {
+    this.fit?.dispose(); this.fit = null; if (look) { this.fit = new Fitting(look, name); this.scene.add(this.fit.root); } this.view.look(this.fit?.p ?? null);
   }
   /** The player picks a chip up. */
   grab(value: number) { this.hand?.dispose(); const p = this.crowd.get(this.me); this.hand = p ? new HandChip(p, value, this.scene) : null; return this.hand; } chips: ChipField; crowd: Crowd; tables = new Map<number, TableView>();
